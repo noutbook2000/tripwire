@@ -61,7 +61,29 @@ standard SEP-40 interface, exactly as it would read Reflector or RedStone on mai
 Full list in [`deployments/testnet.json`](deployments/testnet.json). A recorded end-to-end run
 with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
 
-## How to run
+## The web app
+
+`web/` is a small React app with two pages.
+
+- **Monitor** (home): live prices of USDC, PYUSD, USDT0, USDe and EURC, read straight from the
+  RedStone and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet,
+  no fees). It applies the same rule as the contract: stale, missing and outlying feeds are
+  dropped and the median of the rest decides.
+- **Testnet lab** (`#/try`): break a peg yourself. Make a throwaway test wallet in one click (or
+  connect Freighter), take 1,000 DUSD from the faucet, draw a line, then drag the three open
+  feeds through it. The page can run the keeper for you, so you watch the guard arm, wait out
+  the confirmation window and fire through the real Soroswap pool.
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # static site in web/dist
+```
+
+Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`.
+
+## How to run the contracts
 
 Requirements: Rust with the `wasm32v1-none` target, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.
 
@@ -88,6 +110,7 @@ contracts/demo-oracle   open SEP-40 feed for the demo
 contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, e2e-testnet.sh
 deployments/            testnet addresses
+web/                    monitor and testnet lab (React, Vite, stellar-sdk)
 ```
 
 ## License
