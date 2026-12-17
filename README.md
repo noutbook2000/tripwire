@@ -1,0 +1,95 @@
+# Tripwire
+
+**A depeg guard for stablecoin holders on Stellar.** Keep your dollars in your own wallet.
+If one of them loses its peg, Tripwire swaps it for a coin you trust, at a price checked
+against several independent oracles. No custody, no bot you have to run, no one who can
+change your rules after you set them.
+
+Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can
+break. When USDC fell to about $0.88 in March 2023, most holders found out hours later. Tripwire
+is for treasuries, payment companies with float, DAOs and anyone else who holds several
+stablecoins and can't watch them around the clock.
+
+## How it works
+
+1. **Create a guard** (one signature): pick the coin to protect, the coin to flee into, a
+   trigger price (say $0.97), a confirmation window, a slippage limit and a cap. Tripwire gets
+   a capped, expiring allowance on that coin. Your funds stay in your wallet.
+2. **Anyone can poke it.** `poke` reads every oracle in the guard's set, drops stale, missing
+   and outlying readings, and takes the median of the rest. It needs a quorum of agreeing feeds.
+   - price below the trigger: the guard is **armed**;
+   - still below after the confirmation window: it **fires**;
+   - back above: it is **disarmed**.
+3. **Firing** pulls the coin (up to the cap and your balance), swaps it on Soroswap and sends the
+   result to you, minus an optional tip for whoever fired it. The swap must return at least the
+   oracle fair value minus your slippage limit, or nothing happens and the guard stays armed.
+
+```
+holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap pool
+      ▲                         │  ▲
+      └──── exit coin ──────────┘  └── median of SEP-40 feeds (Reflector, RedStone, ...)
+```
+
+### Safety properties
+
+- **Non-custodial.** Coins move only inside the transaction that fires. Cancelling a guard sets
+  the allowance back to zero.
+- **One feed can't fire a guard.** A broken, stale or lying oracle is dropped, and a quorum of
+  agreeing feeds is required (tested: a feed at $0.40 next to two at $1.00 does nothing).
+- **Rules are frozen per guard.** A guard copies its oracle set when it is created; the admin's
+  market list only applies to new guards. The swap router is fixed at deployment.
+- **No jumping into another sinking ship.** It won't swap into an exit coin that is itself below
+  the trigger.
+- **Bounded execution.** Cap, slippage limit (max 10%), tip (max 1%) and allowance expiry are
+  all set by the holder.
+
+## On testnet
+
+The demo uses real Soroswap on testnet, two demo stablecoins with a public faucet and three
+*open* demo price feeds, so anyone can simulate a depeg. The contract reads them through the
+standard SEP-40 interface, exactly as it would read Reflector or RedStone on mainnet.
+
+| Contract | Address |
+| --- | --- |
+| Tripwire | `CBIRTALRY3TCC6MZISAP34GZWWW4PASF3O6LAXMBRJLIMHSYN5FOG5Z7` |
+| DUSD (demo coin to protect) | `CBGPZ6LY5EUYZ4WBJG2TVEK3BKKSAXCBJJDDQ5IVV7C2F5MDY5DXHQHS` |
+| SAFE (demo exit coin) | `CAL7KW5PGM4XK7K25JA67LEMFN3GYQ6IXB2JQO7532QHCLR3O3OXVRS6` |
+| Demo feeds A, B, C | `CAY2PXJO…T3PD`, `CA76K3QK…6WTE`, `CD3ZGZL6…DLLI` |
+| Soroswap router (testnet) | `CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD` |
+| DUSD/SAFE Soroswap pair | `CDFVZYL4YA4PTWLVX24JKDQY32MAP2C2EURHOLO6ISTZZCTS3VKQ6U5M` |
+
+Full list in [`deployments/testnet.json`](deployments/testnet.json). A recorded end-to-end run
+with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
+
+## How to run
+
+Requirements: Rust with the `wasm32v1-none` target, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.
+
+```bash
+cargo test                              # 31 unit tests: tripwire, demo-oracle, demo-token
+stellar contract build                  # wasm in target/wasm32v1-none/release/
+```
+
+Run the whole flow on testnet yourself:
+
+```bash
+stellar keys generate tw-admin  --network testnet --fund
+stellar keys generate tw-holder --network testnet --fund
+stellar keys generate tw-keeper --network testnet --fund
+scripts/deploy-testnet.sh               # your own copy of everything; writes deployments/testnet.json
+scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired
+```
+
+## Repository
+
+```
+contracts/tripwire      the guard: markets, guards, health, poke, fire
+contracts/demo-oracle   open SEP-40 feed for the demo
+contracts/demo-token    SEP-41 token with a public faucet for the demo
+scripts/                deploy-testnet.sh, e2e-testnet.sh
+deployments/            testnet addresses
+```
+
+## License
+
+MIT
