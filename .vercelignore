@@ -1,0 +1,10 @@
+# Upload only what the site needs: the web app and the testnet addresses it reads.
+/*
+!/web
+!/deployments
+!/vercel.json
+/web/node_modules
+/web/dist
+/web/.vercel
+/web/.env*
+/web/*.tsbuildinfo

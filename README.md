@@ -5,6 +5,9 @@ If one of them loses its peg, Tripwire swaps it for a coin you trust, at a price
 against several independent oracles. No custody, no bot you have to run, no one who can
 change your rules after you set them.
 
+**Live:** https://tripwire-phi-three.vercel.app (mainnet peg monitor, and a testnet lab where you
+can break a peg yourself: no wallet or install needed).
+
 Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can
 break. When USDC fell to about $0.88 in March 2023, most holders found out hours later. Tripwire
 is for treasuries, payment companies with float, DAOs and anyone else who holds several
@@ -81,7 +84,8 @@ npm run dev        # http://localhost:5173
 npm run build      # static site in web/dist
 ```
 
-Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`.
+Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`. The hosted copy is built by
+Vercel from the repository root (`vercel.json`), which uploads only `web/` and `deployments/`.
 
 ## How to run the contracts
 
