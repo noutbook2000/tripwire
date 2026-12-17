@@ -30,7 +30,7 @@ function useBoard() {
 }
 
 /** True once the element has scrolled into view. */
-function useInView<T extends Element>() {
+function useInView<T extends Element>(threshold = 0.3) {
   const ref = useRef<T>(null);
   const [inView, setIn] = useState(false);
   useEffect(() => {
@@ -43,13 +43,69 @@ function useInView<T extends Element>() {
           io.disconnect();
         }
       },
-      { threshold: 0.3 },
+      { threshold },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, []);
+  }, [threshold]);
   return [ref, inView] as const;
 }
+
+/** Calls back on every animation frame while the page scrolls or resizes. */
+function useScrollFrame(cb: () => void) {
+  const fn = useRef(cb);
+  fn.current = cb;
+  useEffect(() => {
+    let raf = 0;
+    const on = () => {
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          fn.current();
+        });
+    };
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    window.addEventListener('resize', on);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', on);
+      window.removeEventListener('resize', on);
+    };
+  }, []);
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** A number whose digits roll into place, like a mechanical counter. */
+function Odo({ text, delay = 0 }: { text: string; delay?: number }) {
+  const [shown, setShown] = useState('0.0000');
+  useEffect(() => {
+    const t = window.setTimeout(() => setShown(text), 60);
+    return () => clearTimeout(t);
+  }, [text]);
+  return (
+    <span className="num odo" aria-hidden="true">
+      {[...shown].map((ch, i) =>
+        /\d/.test(ch) ? (
+          <span className="odo-d" key={i}>
+            <span className="odo-w">{ch}</span>
+            <span className="odo-s" style={{ transform: `translate(-50%, ${-Number(ch) * 10}%)`, transitionDelay: `${delay + i * 70}ms` }}>
+              {DIGITS.map((d) => (
+                <span key={d}>{d}</span>
+              ))}
+            </span>
+          </span>
+        ) : (
+          <span className="odo-c" key={i}>
+            {ch}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
+const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 export function Home() {
   const board = useBoard();
@@ -106,14 +162,14 @@ function Hang({ c, i }: { c: CoinReading; i: number }) {
     <div className="col" style={{ ['--i' as string]: i }}>
       <div className={`hang${p === null ? ' loading' : ''}`} style={{ top: `${yf(p ?? 1) * 100}%` }} tabIndex={0}>
         <span className="sym">{c.coin.sym}</span>
-        <span className="num">{p === null ? '1.0000' : p.toFixed(4)}</span>
+        <Odo text={p === null ? '1.0000' : p.toFixed(4)} delay={i * 90} />
         {used.length > 0 && <span className="src">{used.map((s) => `${s.label} ${s.price!.toFixed(4)}`).join('  ·  ')}</span>}
       </div>
     </div>
   );
 }
 
-// ───────────────────────── 2. how ─────────────────────────
+// ───────────────────────── 2. how: the page scroll is the clock ─────────────────────────
 
 const PATH: [number, number][] = [
   [0, 1.0], [5, 1.001], [10, 0.999], [14, 1.0], [18, 0.994], [22, 0.999], [27, 0.997], [32, 0.99],
@@ -121,86 +177,174 @@ const PATH: [number, number][] = [
 ];
 const AFTER: [number, number][] = [[55, 0.953], [62, 0.925], [70, 0.89], [78, 0.875], [88, 0.83], [100, 0.8]];
 const KEPT: [number, number][] = [[55, 0.953], [100, 0.953]];
-const ARM_T = 42;
+const MARKET = [...PATH, ...AFTER.slice(1)];
+const ARM_T = 42.6;
 const FIRE_T = 55;
 
+function priceAt(t: number) {
+  for (let i = 1; i < MARKET.length; i++) {
+    const [t1, p1] = MARKET[i];
+    if (t <= t1) {
+      const [t0, p0] = MARKET[i - 1];
+      return p0 + ((p1 - p0) * (t - t0)) / (t1 - t0 || 1);
+    }
+  }
+  return MARKET[MARKET.length - 1][1];
+}
+
+const STEPS = [
+  { h: 'Draw a line', p: 'Pick a price. Your coins stay in your wallet.' },
+  { h: 'It waits for proof', p: 'Independent oracles must agree it’s below, and stay below.' },
+  { h: 'You’re out', p: 'It swaps into the coin you chose, at a fair price or not at all.' },
+];
+
 function How() {
-  const [ref, inView] = useInView<HTMLElement>();
+  const ref = useRef<HTMLElement>(null);
+  const [p, setP] = useState(0);
+  useScrollFrame(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const span = r.height - window.innerHeight;
+    setP(Math.round((span > 0 ? clamp01(-r.top / span) : 1) * 1000) / 1000);
+  });
+  const t = Math.round(clamp01((p - 0.06) / 0.8) * 1000) / 10;
+  const step = t < ARM_T ? 0 : t < FIRE_T ? 1 : 2;
+  const price = priceAt(t);
+  // close up on the peg while it holds, then pull back to show the fall it skipped
+  const back = clamp01((t - FIRE_T) / 22);
+  const lo = 0.938 - (0.938 - 0.79) * (back * back * (3 - 2 * back));
   const W = 1200;
   const H = 420;
-  const x = (t: number) => (t / 100) * W;
-  const y = (p: number) => 20 + ((1.01 - p) / (1.01 - 0.79)) * (H - 40);
-  const d = (pts: [number, number][]) => pts.map(([t, p], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)} ${y(p).toFixed(1)}`).join(' ');
+  const x = (v: number) => (v / 100) * W;
+  const y = (v: number) => 20 + ((1.008 - v) / (1.008 - lo)) * (H - 40);
+  const d = (pts: [number, number][]) => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${x(a).toFixed(1)} ${y(b).toFixed(1)}`).join(' ');
+  const pct = (v: number) => `${(y(v) / H) * 100}%`;
   return (
-    <section ref={ref} className={`screen how${inView ? ' in' : ''}`} id="how">
-      <figure className="how-fig wrap">
-        <div className="plot">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            preserveAspectRatio="none"
-            role="img"
-            aria-label="A price falls through the line. The guard waits, then swaps out before the fall continues."
-          >
-            <line className="h-line" x1={0} x2={W} y1={y(LINE)} y2={y(LINE)} />
-            <path className="h-after" d={d(AFTER)} />
-            <g className="reveal">
-              <path className="h-path" d={d(PATH)} />
-              <path className="h-kept" d={d(KEPT)} />
-            </g>
-          </svg>
-          <i className="h-dot d1" style={{ left: '4%', top: `${(y(LINE) / H) * 100}%` }} />
-          <i className="h-dot d2" style={{ left: `${ARM_T}%`, top: `${(y(LINE) / H) * 100}%` }} />
-          <i className="h-dot d3" style={{ left: `${FIRE_T}%`, top: `${(y(0.953) / H) * 100}%` }} />
-          <span className="h-label kept" style={{ top: `${(y(0.953) / H) * 100}%` }}>
-            you, in SAFE
-          </span>
-          <span className="h-label after">without Tripwire</span>
+    <section ref={ref} className={`how s${step}`} id="how">
+      <div className="how-stage">
+        <div className="how-steps wrap" aria-live="polite">
+          {STEPS.map((s, i) => (
+            <div key={s.h} className={`how-step${i === step ? ' on' : i < step ? ' past' : ''}`} aria-hidden={i !== step}>
+              <h3>
+                <b>{i + 1}</b>
+                {s.h}
+              </h3>
+              <p>{s.p}</p>
+            </div>
+          ))}
         </div>
-      </figure>
-      <ol className="steps wrap">
-        <li>
-          <b>1</b>
-          <h3>Draw a line</h3>
-          <p>Pick a price. Your coins stay in your wallet.</p>
-        </li>
-        <li>
-          <b>2</b>
-          <h3>It waits for proof</h3>
-          <p>Independent oracles must agree it’s below, and stay below.</p>
-        </li>
-        <li>
-          <b>3</b>
-          <h3>You’re out</h3>
-          <p>It swaps into the coin you chose, at a fair price or not at all.</p>
-        </li>
-      </ol>
+        <figure className="how-fig wrap">
+          <div className="plot">
+            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="A price falls through the line. The guard waits, then swaps out before the fall continues.">
+              <defs>
+                <clipPath id="how-clip">
+                  <rect x={-10} y={-40} width={x(t) + 10} height={H + 80} />
+                </clipPath>
+              </defs>
+              <line className="h-line" x1={0} x2={W * clamp01(p / 0.07)} y1={y(LINE)} y2={y(LINE)} />
+              {t > ARM_T && <line className="h-wait" x1={x(ARM_T)} x2={x(Math.min(t, FIRE_T))} y1={y(LINE)} y2={y(LINE)} />}
+              <g clipPath="url(#how-clip)">
+                <path className="h-path" d={d(PATH)} />
+                <path className="h-after" d={d(AFTER)} />
+                <path className="h-kept" d={d(KEPT)} />
+              </g>
+            </svg>
+            <i className={`h-dot arm${t >= ARM_T ? ' on' : ''}${step === 1 ? ' wait' : ''}`} style={{ left: `${ARM_T}%`, top: pct(LINE) }} />
+            <i className={`h-dot fire${t >= FIRE_T ? ' on' : ''}`} style={{ left: `${FIRE_T}%`, top: pct(0.953) }} />
+            <span className={`h-you${t > FIRE_T + 10 ? ' on' : ''}`} style={{ left: `${t}%`, top: pct(0.953) }}>
+              you, in SAFE
+            </span>
+            <div className={`h-tip${price < LINE ? ' below' : ''}${t > 82 ? ' flip' : ''}`} style={{ left: `${t}%`, top: pct(price) }}>
+              <i />
+              <span>
+                {price.toFixed(4)}
+                {t > FIRE_T + 6 && <small>without Tripwire</small>}
+              </span>
+            </div>
+          </div>
+        </figure>
+      </div>
     </section>
   );
 }
 
-// ───────────────────────── 3. trust ─────────────────────────
+// ───────────────────────── 3. trust: read it by scrolling ─────────────────────────
+
+type Bit = { text: string; kind?: 'fire' | 'liar' | 'us' };
+const TRUST: Bit[][] = [
+  [{ text: 'Your coins stay in your wallet' }, { text: 'until it fires.', kind: 'fire' }],
+  [{ text: 'One' }, { text: 'lying', kind: 'liar' }, { text: 'oracle can’t set it off.' }],
+  [{ text: 'Nobody can change your rules.' }, { text: 'Not even us.', kind: 'us' }],
+];
 
 function Trust() {
-  const [ref, inView] = useInView<HTMLElement>();
+  const blocks = useRef<(HTMLParagraphElement | null)[]>([]);
+  const [fill, setFill] = useState([0, 0, 0]);
+  useScrollFrame(() => {
+    const vh = window.innerHeight;
+    const next = blocks.current.map((el) => {
+      if (!el) return 0;
+      const r = el.getBoundingClientRect();
+      return Math.round(clamp01((vh * 0.92 - r.top) / (vh * 0.5)) * 100) / 100;
+    });
+    setFill((f) => (f.every((v, i) => v === next[i]) ? f : next));
+  });
   return (
-    <section ref={ref} className={`screen trust wrap${inView ? ' in' : ''}`}>
-      <p>Your coins stay in your wallet until it fires.</p>
-      <p>One lying oracle can’t set it off.</p>
-      <p>Nobody can change your rules. Not even us.</p>
+    <section className="trust wrap">
+      {TRUST.map((bits, b) => {
+        const words = bits.flatMap((bit) => bit.text.split(' ').map((w) => ({ w, kind: bit.kind })));
+        const lit = fill[b] * (words.length + 1);
+        let n = 0;
+        return (
+          <p key={b} ref={(el) => void (blocks.current[b] = el)} className={`t t${b + 1}${fill[b] >= 1 ? ' done' : ''}`}>
+            {bits.map((bit, k) => (
+              <span key={k} className={bit.kind ? `k-${bit.kind}` : undefined}>
+                {bit.text.split(' ').map((w, j) => {
+                  const on = lit > ++n;
+                  return (
+                    <span key={j} className={`w${on ? ' on' : ''}`}>
+                      {bit.kind === 'liar'
+                        ? [...w].map((ch, c) => (
+                            <span key={c} className="lt" style={{ ['--c' as string]: c }}>
+                              {ch}
+                            </span>
+                          ))
+                        : w}{' '}
+                    </span>
+                  );
+                })}
+              </span>
+            ))}
+          </p>
+        );
+      })}
     </section>
   );
 }
 
-// ───────────────────────── 4. go ─────────────────────────
+// ───────────────────────── 4. go: the line cuts the words ─────────────────────────
 
 function End() {
+  const [ref, inView] = useInView<HTMLElement>(0.5);
+  const [kick, setKick] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (inView) setKick(Date.now());
+  }, [inView]);
   return (
-    <section className="screen end">
-      <a className="end-go wrap" href="#/try">
-        Break a peg <span>→</span>
-      </a>
-      <div className="end-wire">
-        <Wire room={90} />
+    <section ref={ref} className={`screen end${inView ? ' in' : ''}`}>
+      <div className="end-stage">
+        <a className="end-go wrap" href="#/try" onMouseEnter={() => setKick(Date.now())} aria-label="Break a peg: try the testnet demo">
+          <span className="eg top" aria-hidden="true">
+            Break a peg
+          </span>
+          <span className="eg bot" aria-hidden="true">
+            Break a peg
+          </span>
+        </a>
+        <div className="end-wire">
+          <Wire room={90} pulse={kick} />
+        </div>
       </div>
       <footer className="end-foot wrap">
         <a href={REPO} target="_blank" rel="noreferrer">
