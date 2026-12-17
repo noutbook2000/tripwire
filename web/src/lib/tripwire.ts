@@ -128,6 +128,24 @@ export const poke = (w: Signer, id: bigint) => invoke(testnet, w, TW, 'poke', [s
 export const setFeed = (w: Signer, feed: string, token: string, p14: bigint) =>
   invoke(testnet, w, feed, 'set_price', [sv.addr(w.address), sv.stellarAsset(token), sv.i128(p14)]);
 
+/**
+ * Swap the exit coin back into the guarded one through the same Soroswap pool, so the demo can run
+ * again without the hourly faucet and the pool returns to balance. Accepts up to 3% under the quote.
+ */
+export async function swapBack(w: Signer, amountIn: bigint): Promise<Sent> {
+  const path = [sv.addr(SAFE), sv.addr(DUSD)];
+  const quote = await testnet.read<bigint[]>(TESTNET.router, 'router_get_amounts_out', [sv.i128(amountIn), sv.vec(path)]);
+  const minOut = (quote[quote.length - 1] * 97n) / 100n;
+  const deadline = Math.floor(Date.now() / 1000) + 600;
+  return invoke(testnet, w, TESTNET.router, 'swap_exact_tokens_for_tokens', [
+    sv.i128(amountIn),
+    sv.i128(minOut),
+    sv.vec(path),
+    sv.addr(w.address),
+    sv.u64(deadline),
+  ]);
+}
+
 // ───────────── events ─────────────
 
 export type TwEvent = {
@@ -141,38 +159,34 @@ export type TwEvent = {
 };
 
 export async function recentEvents(limit = 40): Promise<TwEvent[]> {
+  // Public RPCs scan about 10,000 ledgers (~14 hours) per request and return nothing for a wider
+  // window, so look back 9,000 ledgers and page forward with the cursor.
   const latest = await latestLedger();
-  let start = latest - 17_280 * 6;
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await testnet.server.getEvents({
-        startLedger: Math.max(1, start),
-        filters: [{ type: 'contract', contractIds: [TW] }],
-        limit: 200,
+  const out: TwEvent[] = [];
+  let req: rpc.Server.GetEventsRequest = {
+    startLedger: Math.max(1, latest - 9_000),
+    filters: [{ type: 'contract', contractIds: [TW] }],
+    limit: 200,
+  };
+  for (let page = 0; page < 5; page++) {
+    const r = await testnet.server.getEvents(req);
+    for (const e of r.events) {
+      const topics = e.topic.map((t: xdr.ScVal) => scValToNative(t));
+      const data = scValToNative(e.value) as Record<string, unknown>;
+      out.push({
+        kind: String(topics[0]),
+        id: typeof topics[1] === 'bigint' ? (topics[1] as bigint) : undefined,
+        owner: typeof topics[2] === 'string' ? (topics[2] as string) : undefined,
+        data: data && typeof data === 'object' ? data : {},
+        ledger: e.ledger,
+        at: Math.floor(new Date(e.ledgerClosedAt).getTime() / 1000),
+        hash: e.txHash,
       });
-      return r.events
-        .map((e: rpc.Api.EventResponse) => {
-          const topics = e.topic.map((t: xdr.ScVal) => scValToNative(t));
-          const data = scValToNative(e.value) as Record<string, unknown>;
-          return {
-            kind: String(topics[0]),
-            id: typeof topics[1] === 'bigint' ? (topics[1] as bigint) : undefined,
-            owner: typeof topics[2] === 'string' ? (topics[2] as string) : undefined,
-            data: data && typeof data === 'object' ? data : {},
-            ledger: e.ledger,
-            at: Math.floor(new Date(e.ledgerClosedAt).getTime() / 1000),
-            hash: e.txHash,
-          };
-        })
-        .reverse()
-        .slice(0, limit);
-    } catch (e) {
-      // start is older than the RPC keeps: move it closer and try again
-      const m = String((e as Error)?.message ?? e).match(/ledger range: (\d+)/);
-      start = m ? Number(m[1]) + 10 : start + 17_280 * 2;
     }
+    if (r.events.length < 200 || !r.cursor) break;
+    req = { filters: req.filters, cursor: r.cursor, limit: 200 };
   }
-  return [];
+  return out.reverse().slice(0, limit);
 }
 
 // ───────────── friendly errors ─────────────

@@ -1,6 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { TESTNET } from '../lib/config';
-import { short } from '../lib/format';
+import { useEffect, useRef } from 'react';
 
 export function Logo({ size = 22 }: { size?: number }) {
   return (
@@ -11,70 +9,19 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
-export function Nav({ route }: { route: string }) {
-  const [scrolled, setScrolled] = useState(false);
-  useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 8);
-    on();
-    window.addEventListener('scroll', on, { passive: true });
-    return () => window.removeEventListener('scroll', on);
-  }, []);
-  const home = route !== 'try';
+export function Nav() {
   return (
-    <header className={`nav${scrolled ? ' scrolled' : ''}`}>
+    <header className="nav">
       <div className="wrap">
         <a className="brand" href="#/">
           <Logo />
           Tripwire
         </a>
-        <nav className="nav-links" aria-label="Main">
-          <a className="hide-s" href={home ? '#monitor' : '#/'} onClick={(e) => home && jump(e, 'monitor')}>
-            Monitor
-          </a>
-          <a className="hide-s" href={home ? '#how' : '#/'} onClick={(e) => home && jump(e, 'how')}>
-            How it fires
-          </a>
-          {home ? (
-            <a className="nav-lab" href="#/try">
-              Testnet lab
-            </a>
-          ) : (
-            <a className="on" href="#/">
-              ← Overview
-            </a>
-          )}
-        </nav>
+        <a className="nav-go" href="#/try">
+          Try it <span>→</span>
+        </a>
       </div>
     </header>
-  );
-}
-
-function jump(e: React.MouseEvent, id: string) {
-  e.preventDefault();
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-export function Footer() {
-  return (
-    <footer className="foot">
-      <div className="wrap">
-        <span>Tripwire · testnet demo · not financial advice</span>
-        <span>
-          contract{' '}
-          <a href={`${TESTNET.explorer}/contract/${TESTNET.tripwire}`} target="_blank" rel="noreferrer">
-            {short(TESTNET.tripwire, 6)}
-          </a>
-        </span>
-        <span>
-          pool{' '}
-          <a href={`${TESTNET.explorer}/contract/${TESTNET.pair}`} target="_blank" rel="noreferrer">
-            {short(TESTNET.pair, 6)}
-          </a>{' '}
-          on Soroswap
-        </span>
-        <span className="push">prices: RedStone, Reflector · Stellar mainnet</span>
-      </div>
-    </footer>
   );
 }
 

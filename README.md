@@ -68,14 +68,16 @@ with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
 
 `web/` is a small React app with two pages.
 
-- **Monitor** (home): live prices of USDC, PYUSD, USDT0, USDe and EURC, read straight from the
-  RedStone and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet,
-  no fees). It applies the same rule as the contract: stale, missing and outlying feeds are
-  dropped and the median of the rest decides.
-- **Testnet lab** (`#/try`): break a peg yourself. Make a throwaway test wallet in one click (or
-  connect Freighter), take 1,000 DUSD from the faucet, draw a line, then drag the three open
-  feeds through it. The page can run the keeper for you, so you watch the guard arm, wait out
-  the confirmation window and fire through the real Soroswap pool.
+- **Home**: live prices of USDC, PYUSD, USDT0, USDe and EURC, read straight from the RedStone
+  and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet, no fees),
+  with the contract's own rule: stale, missing and outlying feeds are dropped and the median of
+  the rest decides. Hover a price to see its sources.
+- **Testnet lab** (`#/try`): one screen, one button. *Start* makes a throwaway test wallet, takes
+  1,000 DUSD from the faucet and guards it at your line (drag the red line to move it).
+  *Crash the price* drops two of the three open feeds; the page runs the keeper, so you watch the
+  guard arm, wait out its 30-second window and fire through the real Soroswap pool. *Fake a crash*
+  moves only one feed, which the median ignores. *Run it again* swaps the SAFE back to DUSD
+  through the same pool and starts over. You can also drag any feed yourself.
 
 ```bash
 cd web
@@ -85,7 +87,7 @@ npm run build      # static site in web/dist
 ```
 
 Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`. The hosted copy is built by
-Vercel from the repository root (`vercel.json`), which uploads only `web/` and `deployments/`.
+Vercel from the repository root (`vercel.json`) on every push to `main`.
 
 ## How to run the contracts
 

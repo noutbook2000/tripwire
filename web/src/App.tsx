@@ -1,5 +1,5 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
-import { Footer, Nav } from './components/Chrome';
+import { Nav } from './components/Chrome';
 import { Home } from './screens/Home';
 import { Try } from './screens/Try';
 
@@ -24,9 +24,8 @@ export function App() {
   }, [route]);
   return (
     <>
-      <Nav route={route} />
+      {route !== 'try' && <Nav />}
       <Boundary key={route}>{route === 'try' ? <Try /> : <Home />}</Boundary>
-      <Footer />
     </>
   );
 }
@@ -40,11 +39,11 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <main className="wrap" style={{ padding: '140px 0 120px' }}>
-        <h1 className="sec-title">Something broke on this page.</h1>
-        <p className="muted">
+      <main className="wrap oops">
+        <h1>Something broke on this page.</h1>
+        <p>
           Reload to try again. Your coins and guards live on chain, so nothing is lost.{' '}
-          <button className="linkbtn" onClick={() => location.reload()}>
+          <button className="btn-text" onClick={() => location.reload()}>
             reload
           </button>
         </p>

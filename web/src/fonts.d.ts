@@ -1,2 +1,3 @@
-// this font package ships no type declaration for its stylesheet entry
-declare module '@fontsource-variable/big-shoulders-display';
+declare module '@fontsource/instrument-serif/400.css';
+declare module '@fontsource/instrument-serif/400-italic.css';
+declare module '@fontsource-variable/geist';
