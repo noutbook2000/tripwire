@@ -28,7 +28,7 @@ import {
 import type { Sent } from '../lib/soroban';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
-import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, snap, under, useTrace } from '../components/Room';
+import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, Scale, snap, under, useTrace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
 type Draft = { trigger: number; cap: string; confirmSecs: number; slippageBps: number; tipBps: number; days: number };
@@ -308,7 +308,7 @@ export function Guards() {
       <>
         <div className="read">
           <span className="sym">DUSD price</span>
-          <span className={`big-num${below ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(4)}</span>
+          <span className={`big-num${below ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(3)}</span>
         </div>
         <h1 className={`word ${tone}`}>
           {word}
@@ -350,7 +350,7 @@ export function Guards() {
     );
   } else {
     drag = (v) => setDraft({ ...draft, trigger: v });
-    wireLabel = 'your line · drag';
+    wireLabel = 'your line';
     const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
     const noDusd = bal !== null && bal.dusd === 0n;
     // more than the wallet holds is allowed: when it fires it moves what is there, up to this
@@ -542,6 +542,7 @@ export function Guards() {
         <section className="inst" aria-label="DUSD price and your line">
           <div className="faders" ref={box}>
             <PriceTrace trace={trace} now={now} median={median} line={line} />
+            <Scale box={box} />
             <Peg />
             <PriceMark market={dusd} line={line} name="DUSD now" />
             <LineWire box={box} line={line} label={wireLabel} onLine={drag} />
@@ -606,7 +607,7 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                   <span className="r-what">
                     {f ? (
                       <>
-                        <b>Fired</b> {amount(f.amount_in)} DUSD → {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(4)}
+                        <b>Fired</b> {amount(f.amount_in)} DUSD → {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(3)}
                       </>
                     ) : (
                       <>
@@ -676,13 +677,13 @@ function describe(e: TwEvent, mine: boolean) {
     case 'guard_armed':
       return (
         <>
-          <b>Armed</b> at {fromP14(d.price as bigint).toFixed(4)} {you}
+          <b>Armed</b> at {fromP14(d.price as bigint).toFixed(3)} {you}
         </>
       );
     case 'guard_disarmed':
       return (
         <>
-          <b>Stood down</b> at {fromP14(d.price as bigint).toFixed(4)} {you}
+          <b>Stood down</b> at {fromP14(d.price as bigint).toFixed(3)} {you}
         </>
       );
     case 'guard_fired':

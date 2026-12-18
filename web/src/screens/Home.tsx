@@ -132,7 +132,9 @@ function Hero({ board }: { board: Board | null }) {
       <div className="wall" role="img" aria-label={coins.map((c) => `${c.coin.sym} ${c.price?.toFixed(4) ?? ''}`).join(', ')}>
         <div className="wall-wire" style={{ top: `${yf(LINE) * 100}%` }}>
           <Wire room={110} scrollPluck pluckOnMount pulse={board?.at} />
-          <span className="wire-tag">0.970</span>
+          <span className="wire-tag">
+            0.970<em>your line</em>
+          </span>
         </div>
         <div className="wall-cols wrap">
           {coins.map((c, i) => (

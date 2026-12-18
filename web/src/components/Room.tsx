@@ -78,7 +78,7 @@ export function useTrace(market: Health | null, phase: string, fires: number): T
 export function Peg() {
   return (
     <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
-      <span>$1</span>
+      <span>$1 peg</span>
     </div>
   );
 }
@@ -97,21 +97,70 @@ export function PriceMark({ market, line, name }: { market: Health | null; line:
   );
 }
 
+/** How the line moves, in the words of the device in hand. */
+export const TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+export const HINT = TOUCH ? 'drag or tap' : 'drag or click';
+
+/**
+ * The price scale down the left of the room: a faint rule at every cent, a number every cent,
+ * two or five (as the room's height allows), and a short tick at every half cent the line steps by.
+ */
+export function Scale({ box }: { box: RefObject<HTMLDivElement | null> }) {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setH(el.clientHeight));
+    ro.observe(el);
+    setH(el.clientHeight);
+    return () => ro.disconnect();
+  }, [box]);
+  if (!h) return null;
+  const cent = (h * 0.01) / (HI - LO);
+  const every = cent >= 24 ? 1 : cent >= 13 ? 2 : 5;
+  const rows: React.ReactNode[] = [];
+  for (let half = Math.round(LO * 200); half <= Math.round(HI * 200); half++) {
+    const p = half / 200;
+    const c = half / 2;
+    if (half % 2) {
+      if (cent >= 30) rows.push(<i key={half} className="sc half" style={{ top: `${fy(p) * 100}%` }} />);
+      continue;
+    }
+    const named = c % every === 0;
+    rows.push(
+      <i key={half} className={`sc${c % 5 === 0 ? ' major' : ''}`} style={{ top: `${fy(p) * 100}%` }}>
+        {named && <span>{p.toFixed(2)}</span>}
+      </i>,
+    );
+  }
+  return (
+    <div className="f-scale" aria-hidden="true">
+      {rows}
+    </div>
+  );
+}
+
 /**
  * Your line. With `onLine` it moves: drag it (it takes hold anywhere near the wire), click or tap
- * anywhere in the room `box` to put it there, or use the arrow keys.
+ * anywhere in the room `box` to put it there, or use the arrow keys. Where the pointer is, the price
+ * it points at is written next to it.
  */
 export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: number; label: string; onLine?: (v: number) => void }) {
   const { line, onLine } = props;
   const can = !!onLine;
   const [held, setHeld] = useState(false);
-  const [ghost, setGhost] = useState<number | null>(null);
+  // where the pointer is: across the room (px), the price there, and past which end of the range
+  const [aim, setAim] = useState<{ x: number; p: number; edge: '' | 'lowest' | 'highest'; touch: boolean } | null>(null);
   const grip = useRef(0); // how far from the wire the pointer took hold, so the wire doesn't jump to it
   const tap = useRef<{ id: number; y: number } | null>(null);
   const room = () => props.box.current!.getBoundingClientRect();
-  const at = (clientY: number) => {
+  const read = (e: React.PointerEvent, offset = 0) => {
     const r = room();
-    return snap(HI - ((clientY - r.top) / r.height) * (HI - LO), LINE_MIN, LINE_MAX);
+    const raw = HI - ((e.clientY - offset - r.top) / r.height) * (HI - LO);
+    const p = snap(raw, LINE_MIN, LINE_MAX);
+    const edge: '' | 'lowest' | 'highest' = raw < LINE_MIN - 0.0025 ? 'lowest' : raw > LINE_MAX + 0.0025 ? 'highest' : '';
+    setAim({ x: Math.min(Math.max(e.clientX - r.left, 70), r.width - 70), p, edge, touch: e.pointerType !== 'mouse' });
+    return p;
   };
   const wireY = () => {
     const r = room();
@@ -121,14 +170,18 @@ export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: n
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     grip.current = from;
     setHeld(true);
-    setGhost(null);
+    read(e, from);
   };
   const follow = (e: React.PointerEvent) => {
-    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) onLine!(at(e.clientY - grip.current));
+    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) onLine!(read(e, grip.current));
   };
-  const letGo = () => setHeld(false);
-  // a ghost line shows where a click would put it, unless that is where it already is
-  const showGhost = ghost !== null && Math.abs(fy(ghost) - fy(line)) * (props.box.current?.clientHeight ?? 0) > 28;
+  const letGo = () => {
+    setHeld(false);
+    setAim(null);
+  };
+  // the ghost: where a click would put the line, unless that is where it already is
+  const ghost = !held && aim && (aim.edge || Math.abs(fy(aim.p) - fy(line)) * (props.box.current?.clientHeight ?? 0) > 6) ? aim : null;
+  const said = (p: number, edge: string) => `${p.toFixed(3)}${edge ? ` · ${edge} line` : ''}`;
 
   return (
     <>
@@ -139,30 +192,39 @@ export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: n
           onPointerDown={(e) => {
             if (e.pointerType === 'mouse') {
               if (e.button !== 0) return;
-              onLine!(at(e.clientY));
+              onLine!(read(e));
               hold(e, 0);
             } else tap.current = { id: e.pointerId, y: e.clientY }; // a finger may be scrolling the page
           }}
           onPointerMove={(e) => {
             if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) follow(e);
-            else if (e.pointerType === 'mouse') setGhost(at(e.clientY));
+            else if (e.pointerType === 'mouse') read(e);
           }}
           onPointerUp={(e) => {
             const t = tap.current;
             tap.current = null;
-            if (t && t.id === e.pointerId && Math.abs(e.clientY - t.y) < 10) onLine!(at(e.clientY));
+            if (t && t.id === e.pointerId && Math.abs(e.clientY - t.y) < 10) onLine!(read(e));
             letGo();
           }}
           onPointerCancel={() => {
             tap.current = null;
             letGo();
           }}
-          onPointerLeave={() => setGhost(null)}
+          onPointerLeave={() => !held && setAim(null)}
         />
       )}
-      {can && showGhost && (
-        <div className="f-ghost" style={{ top: `${fy(ghost!) * 100}%` }} aria-hidden="true">
-          <span>{ghost!.toFixed(3)}</span>
+      {can && ghost && (
+        <div className="f-ghost" style={{ top: `${fy(ghost.p) * 100}%` }} aria-hidden="true">
+          <span className="f-aim" style={{ left: ghost.x }}>
+            {said(ghost.p, ghost.edge)}
+          </span>
+        </div>
+      )}
+      {can && held && aim && (
+        <div className="f-held" style={{ top: `${fy(line) * 100}%` }} aria-hidden="true">
+          <span className={`f-aim${aim.touch ? ' touch' : ''}`} style={{ left: aim.x }}>
+            {said(line, aim.edge)}
+          </span>
         </div>
       )}
       <div
@@ -189,7 +251,10 @@ export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: n
         <Wire room={64} pulse={line} />
         <span className="wire-tag f-tag">
           {line.toFixed(3)}
-          <em>{props.label}</em>
+          <em>
+            {props.label}
+            {can && <span className="wire-hint"> · {HINT}</span>}
+          </em>
         </span>
       </div>
     </>

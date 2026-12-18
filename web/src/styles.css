@@ -234,7 +234,7 @@ a.purse:hover { color: var(--ink); }
 .acts .btn { min-width: 250px; }
 
 .inst { grid-column: 2; grid-row: 2; display: flex; padding: 12px var(--pad) 56px 0; min-height: 0; container: inst / inline-size; }
-.faders { --split: 0px; position: relative; flex: 1; user-select: none; -webkit-user-select: none; }
+.faders { --split: 0px; position: relative; flex: 1; margin-left: 52px; user-select: none; -webkit-user-select: none; }
 /* the chart: the trusted price over the last minutes, flowing into the feeds */
 .f-trace { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: var(--split); z-index: 1; pointer-events: none; }
 .f-trace svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -255,7 +255,7 @@ a.purse:hover { color: var(--ink); }
   .f-trace { display: block; }
 }
 .f-peg { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--ghost); }
-.f-peg span { position: absolute; left: 0; top: -24px; font-size: 15px; color: var(--ink-2); }
+.f-peg span { position: absolute; left: 8px; top: -24px; font-size: 14px; color: var(--ink-2); }
 .f-tracks { position: absolute; inset: 0 150px 0 var(--split); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); z-index: 3; }
 .track { position: relative; outline: none; touch-action: none; }
 .track.can { cursor: ns-resize; }
@@ -292,8 +292,24 @@ a.purse:hover { color: var(--ink); }
 .f-wire.held { transition: none; }
 /* anywhere in the room: a click (or a tap) puts your line there, a drag carries it */
 .f-catch { position: absolute; inset: 0; z-index: 1; cursor: ns-resize; touch-action: pan-y; }
-.f-ghost { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed rgba(255, 59, 31, .7); z-index: 2; pointer-events: none; }
-.f-ghost span { position: absolute; right: 0; top: 10px; font: 500 16px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--wire-hi); opacity: .75; }
+.f-ghost { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed rgba(255, 59, 31, .7); z-index: 5; pointer-events: none; }
+.f-held { position: absolute; left: 0; right: 0; height: 0; z-index: 5; pointer-events: none; }
+/* the price under the pointer, written where the eye is */
+.f-aim { position: absolute; bottom: 12px; transform: translateX(-50%); padding: 6px 10px; border-radius: 8px; background: rgba(11, 11, 10, .86); white-space: nowrap; font: 500 18px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--wire-hi); }
+.f-ghost .f-aim { color: rgba(255, 106, 82, .85); }
+.f-held .f-aim { color: #fff; background: var(--wire); box-shadow: 0 0 24px var(--wire-glow); }
+.f-aim.touch { bottom: 56px; }
+.knob .long { font-style: inherit; }
+.wall-wire .wire-tag em { display: block; margin-top: 6px; text-align: right; font: 400 14px/1 var(--sans); font-style: normal; color: var(--ink-2); }
+/* the price scale: a rule at every cent, numbers in the gutter left of the room */
+.f-scale { position: absolute; inset: 0; pointer-events: none; }
+.sc { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid rgba(242, 240, 234, .05); }
+.sc.major { border-top-color: rgba(242, 240, 234, .1); }
+.sc::before { content: ''; position: absolute; right: 100%; top: -1px; width: 7px; border-top: 1px solid rgba(242, 240, 234, .3); }
+.sc.half { border-top: 0; }
+.sc.half::before { width: 4px; top: 0; border-top-color: rgba(242, 240, 234, .18); }
+.sc span { position: absolute; right: calc(100% + 12px); top: 0; transform: translateY(-50%); font: 500 13px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.sc.major span { color: var(--ink); }
 .track:not(.can) { pointer-events: none; }
 .f-wire.can .wire-tag { pointer-events: auto; cursor: ns-resize; }
 
@@ -413,6 +429,12 @@ label.big-num { cursor: text; }
   .lab .say { order: 3; margin: 10px 0 0; font-size: 16px; max-width: none; }
   .inst { order: 4; flex: 1; min-height: 230px; padding: 34px var(--pad) 14px; }
   .f-tracks { inset: 0 100px 0 0; }
+  .faders { margin-left: 38px; }
+  /* phones: the scale already names 1.00, and the demo's feeds need the room */
+  .f-peg span { display: none; }
+  main.lab .wire-hint, .knob .long { display: none; }
+  .sc span { font-size: 12px; right: calc(100% + 9px); }
+  .f-aim { font-size: 16px; }
   .f-tag { font-size: 17px; gap: 4px; }
   .f-tag em, .f-wire .wire-tag.f-tag em { font-size: 12px; }
   .knob span em { font-size: 15px; }

@@ -26,7 +26,7 @@ import {
 import type { Sent } from '../lib/soroban';
 import { createTestWallet, savedTestWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
-import { LineWire, LO, HI, Peg, PriceMark, PriceTrace, snap, useTrace, fy, type Trace } from '../components/Room';
+import { LineWire, LO, HI, Peg, PriceMark, PriceTrace, Scale, snap, TOUCH, useTrace, fy, type Trace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
 type Phase = 'start' | 'ready' | 'guarded' | 'below' | 'unsure' | 'armed' | 'out';
@@ -280,8 +280,8 @@ export function Try() {
   const hash = lastFired ? fireTx[String(lastFired.id)] : undefined;
 
   const copy: Record<Phase, { word: string; tone: string; text: string }> = {
-    start: { word: '', tone: '', text: 'Take 1,000 test dollars, guard them, then crash their price yourself. Free, nothing to install.' },
-    ready: { word: 'Unguarded', tone: '', text: 'Drag the red line to your price, then guard your DUSD.' },
+    start: { word: '', tone: '', text: `Take 1,000 test dollars, guard them at your red line, then crash their price yourself. Set the line first: ${TOUCH ? 'drag it or tap a price' : 'drag it or click a price'}. Free, nothing to install.` },
+    ready: { word: 'Unguarded', tone: '', text: `Set your red line: ${TOUCH ? 'drag it or tap a price' : 'drag it or click a price'}. Then guard your DUSD.` },
     guarded: {
       word: 'Guarded',
       tone: '',
@@ -335,10 +335,13 @@ export function Try() {
         feeds(vals);
       },
     };
-  else if (phase === 'start') primary = { label: 'Start', onClick: start };
-  else if (phase === 'ready' || phase === 'out') primary = { label: phase === 'out' ? 'Run it again' : 'Guard my DUSD', onClick: start };
+  else if (phase === 'start') primary = { label: `Start with the line at ${line.toFixed(3)}`, onClick: start };
+  else if (phase === 'ready' || phase === 'out')
+    primary = { label: `${phase === 'out' ? 'Run it again' : 'Guard my DUSD'} at ${line.toFixed(3)}`, onClick: start };
   else if (phase === 'guarded') {
-    primary = { label: 'Crash the price', onClick: () => feeds([0.93, 0.93, null]) };
+    // under your line wherever you drew it, and still above the bottom of the room
+    const crash = Math.max(LO + 0.01, Math.min(0.93, snap(trigger - 0.03)));
+    primary = { label: `Crash it to ${crash.toFixed(3)}`, onClick: () => feeds([crash, crash, null]) };
     secondary = outlier ? { label: 'Calm it', onClick: () => feeds([1, 1, 1]) } : { label: 'Make one feed lie', onClick: () => feeds([1, 1, 0.4]) };
   } else if (phase === 'below') primary = { label: 'Arming', off: true };
   else if (phase === 'unsure') primary = { label: 'Calm the price', onClick: () => feeds([1, 1, 1]) };
@@ -376,7 +379,7 @@ export function Try() {
         </ol>
         <div className="read">
           <span className="sym">DUSD price</span>
-          <span className={`big-num${median !== null && median < trigger ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(4)}</span>
+          <span className={`big-num${median !== null && median < trigger ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(3)}</span>
         </div>
         {phase === 'out' && rec ? (
           <div className="out">
@@ -487,8 +490,9 @@ function Instrument(props: {
     <section className="inst" aria-label="DUSD price feeds">
       <div className="faders" ref={box}>
         <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
+        <Scale box={box} />
         <Peg />
-        <PriceMark market={market} line={line} name="middle of 3 feeds" />
+        <PriceMark market={market} line={line} name="DUSD now · middle of 3 feeds" />
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {
             const p = cur[i];
@@ -534,7 +538,11 @@ function Instrument(props: {
                     <b>{n}</b>
                     <span>
                       {p.toFixed(3)}
-                      {q !== null ? <em>on chain</em> : left ? <em>back to 1.000 when you start</em> : st === 'Outlier' && <em>ignored</em>}
+                      {q !== null ? <em>on chain</em> : left ? (
+                        <em>
+                          back to 1.000<i className="long"> when you start</i>
+                        </em>
+                      ) : st === 'Outlier' && <em>ignored</em>}
                     </span>
                   </div>
                 )}
@@ -551,7 +559,7 @@ function Instrument(props: {
             );
           })}
         </div>
-        <LineWire box={box} line={line} label={props.lineLocked ? 'your line' : 'your line · drag'} onLine={props.lineLocked ? undefined : props.onLine} />
+        <LineWire box={box} line={line} label="your line" onLine={props.lineLocked ? undefined : props.onLine} />
       </div>
     </section>
   );
