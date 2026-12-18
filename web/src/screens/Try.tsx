@@ -26,7 +26,7 @@ import {
 import type { Sent } from '../lib/soroban';
 import { createTestWallet, savedTestWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
-import { Wire } from '../components/Wire';
+import { LineWire, LO, HI, Peg, PriceMark, PriceTrace, snap, useTrace, fy, type Trace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
 type Phase = 'start' | 'ready' | 'guarded' | 'below' | 'unsure' | 'armed' | 'out';
@@ -47,29 +47,6 @@ const GUARD_STAGE: [string, number][] = [
   ['Guarding', 0.88],
 ];
 
-// ───────── the price as it moves, kept for the chart (this tab only) ─────────
-type Sample = { t: number; p: number | null; ph: Phase };
-type Mark = { t: number; p: number };
-type Trace = { s: Sample[]; m: Mark[] };
-const TRACE_KEY = 'tripwire.lab.trace.v1';
-const SPAN = 180; // seconds of history on the chart
-const KEEP = 900;
-const loadTrace = (): Trace => {
-  try {
-    const v = JSON.parse(sessionStorage.getItem(TRACE_KEY) ?? 'null');
-    if (v && Array.isArray(v.s) && Array.isArray(v.m)) return v;
-  } catch {
-    /* nothing kept */
-  }
-  return { s: [], m: [] };
-};
-const keepTrace = (t: Trace) => {
-  try {
-    sessionStorage.setItem(TRACE_KEY, JSON.stringify(t));
-  } catch {
-    /* storage full or blocked: the chart just starts over next time */
-  }
-};
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 export function Try() {
@@ -86,7 +63,6 @@ export function Try() {
   const [line, setLine] = useState(0.97);
   const [pending, setPending] = useState<(number | null)[]>([null, null, null]);
   const [flash, setFlash] = useState(0);
-  const [trace, setTrace] = useState<Trace>(loadTrace);
   const [guarding, setGuarding] = useState(false);
   const [guardProg, setGuardProg] = useState(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -287,26 +263,7 @@ export function Try() {
   else phase = 'ready';
 
   // one sample per read of the chain; a mark where a guard of ours fired
-  useEffect(() => {
-    if (!market) return;
-    const t = nowSec();
-    setTrace((tr) => {
-      const next = { s: [...tr.s.filter((x) => x.t > t - KEEP), { t, p: median, ph: phase }], m: tr.m.filter((x) => x.t > t - KEEP) };
-      keepTrace(next);
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [market]);
-  useEffect(() => {
-    if (!flash || median === null) return;
-    const t = nowSec();
-    setTrace((tr) => {
-      const next = { ...tr, m: [...tr.m, { t, p: median }] };
-      keepTrace(next);
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flash]);
+  const trace = useTrace(market, phase, flash);
 
   // the line between two steps fills as the work gets done
   useEffect(() => {
@@ -487,11 +444,6 @@ export function Try() {
 
 // ───────────────────────── the instrument: three feeds and the line ─────────────────────────
 
-const HI = 1.02;
-const LO = 0.86;
-const fy = (p: number) => (HI - Math.min(HI, Math.max(LO, p))) / (HI - LO);
-const snap = (p: number, lo = LO, hi = HI) => Math.round(Math.min(hi, Math.max(lo, p)) * 200) / 200;
-
 function Instrument(props: {
   feeds: FeedPrice[];
   market: Health | null;
@@ -526,32 +478,14 @@ function Instrument(props: {
     return r ? tag<string>(r.status) : 'Missing';
   };
 
-  const lineDrag = !props.lineLocked;
-  const grabLine = (e: React.PointerEvent) => {
-    if (!lineDrag) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const moveLine = (e: React.PointerEvent) => {
-    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) props.onLine(priceAt(e.clientY, 0.9, 0.995));
-  };
-
   const median = market?.ok ? fromP14(market.price) : null;
 
   return (
     <section className="inst" aria-label="DUSD price feeds">
       <div className="faders" ref={box}>
         <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
-        <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
-          <span>$1</span>
-        </div>
-        {market?.ok && (
-          <div className={`f-price${fromP14(market.price) < line ? ' below' : ''}`} style={{ top: `${fy(fromP14(market.price)) * 100}%` }}>
-            <span className="f-tag">
-              {fromP14(market.price).toFixed(3)}
-              <em>middle of 3 feeds</em>
-            </span>
-          </div>
-        )}
+        <Peg />
+        <PriceMark market={market} line={line} name="middle of 3 feeds" />
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {
             const p = cur[i];
@@ -613,69 +547,8 @@ function Instrument(props: {
             );
           })}
         </div>
-        <div
-          className={`f-wire${lineDrag ? ' can' : ''}`}
-          style={{ top: `${fy(line) * 100}%` }}
-          onPointerDown={grabLine}
-          onPointerMove={moveLine}
-          role={lineDrag ? 'slider' : undefined}
-          aria-label={lineDrag ? 'Your line' : undefined}
-          aria-valuenow={line}
-          tabIndex={lineDrag ? 0 : -1}
-          onKeyDown={(e) => {
-            if (!lineDrag) return;
-            if (e.key === 'ArrowUp') props.onLine(snap(line + 0.005, 0.9, 0.995));
-            else if (e.key === 'ArrowDown') props.onLine(snap(line - 0.005, 0.9, 0.995));
-          }}
-        >
-          <Wire room={64} pulse={line} />
-          <span className="wire-tag f-tag">
-            {line.toFixed(3)}
-            <em>{lineDrag ? 'your line · drag' : 'your line'}</em>
-          </span>
-        </div>
+        <LineWire box={box} line={line} label={props.lineLocked ? 'your line' : 'your line · drag'} onLine={props.lineLocked ? undefined : props.onLine} />
       </div>
     </section>
-  );
-}
-
-// ───────────────────────── the chart: the price Tripwire trusts, over the last minutes ─────────────────────────
-
-function PriceTrace({ trace, now, median, line }: { trace: Trace; now: number; median: number | null; line: number }) {
-  const X = (t: number) => Math.max(0, 100 - ((now - t) / SPAN) * 100);
-  const Y = (p: number) => fy(p) * 100;
-  const s = trace.s;
-  const inside = s.findIndex((x) => now - x.t <= SPAN);
-  // the last sample before the window starts the line at the left edge
-  const seen = inside === -1 ? s.slice(-1) : s.slice(Math.max(0, inside - 1));
-
-  // steps, not slopes: a feed jumps when its new price lands
-  const d = { line: '', armed: '' };
-  seen.forEach((a, i) => {
-    if (a.p === null) return;
-    const b = seen[i + 1];
-    let seg = `M${X(a.t)} ${Y(a.p)}H${b ? X(b.t) : 100}`;
-    if (b && b.p !== null) seg += `V${Y(b.p)}`;
-    d[a.ph === 'armed' ? 'armed' : 'line'] += seg;
-  });
-  const lead = seen[0];
-  const before = lead && lead.p !== null && X(lead.t) > 0 ? `M0 ${Y(lead.p)}H${X(lead.t)}` : '';
-  const marks = trace.m.filter((m) => now - m.t <= SPAN);
-
-  return (
-    <div className="f-trace" aria-hidden="true">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-        {before && <path className="tr-before" d={before} />}
-        {d.line && <path className="tr-line" d={d.line} />}
-        {d.armed && <path className="tr-armed" d={d.armed} />}
-      </svg>
-      {marks.map((m) => (
-        <span key={m.t} className="tr-fire" style={{ left: `${X(m.t)}%`, top: `${Y(m.p)}%` }}>
-          <em>swapped to SAFE</em>
-        </span>
-      ))}
-      {median !== null && <i className={`tr-pen${median < line ? ' below' : ''}`} style={{ top: `${Y(median)}%` }} />}
-      <span className="tr-name">Last 3 minutes</span>
-    </div>
   );
 }

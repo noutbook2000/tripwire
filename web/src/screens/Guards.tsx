@@ -27,15 +27,17 @@ import {
 } from '../lib/tripwire';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
-import { Wire } from '../components/Wire';
+import { LineWire, Peg, PriceMark, PriceTrace, useTrace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
 type Draft = { trigger: number; cap: string; confirmSecs: number; slippageBps: number; tipBps: number; days: number };
+type Tone = '' | 'amber' | 'red';
 
 const DRAFT: Draft = { trigger: 0.97, cap: '', confirmSecs: 120, slippageBps: 300, tipBps: 10, days: 30 };
 const ONE = 100_000_000_000_000n;
 const LEDGER_SECS = 5;
 const nowSec = () => Math.floor(Date.now() / 1000);
+const wait = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
 
 const isOpen = (g: Guard) => ['Watching', 'Armed'].includes(tag<GuardState>(g.state));
 /** Live = still watching and not past its expiry ledger (the contract treats an expired guard as done). */
@@ -58,6 +60,8 @@ export function Guards() {
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [noFreighter, setNoFreighter] = useState(false);
   const [now, setNow] = useState(nowSec);
+  const [fires, setFires] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     resumeWallet().then((w) => {
@@ -116,6 +120,29 @@ export function Guards() {
     return () => clearInterval(t);
   }, [loadEvents]);
 
+  // ───────── what there is ─────────
+  const live = guards?.filter((g) => isLive(g, ledger)) ?? [];
+  const guard = live.find((g) => g.watch === DUSD) ?? null;
+  const past = guards?.filter((g) => !isLive(g, ledger)).sort((a, b) => Number(b.id - a.id)) ?? [];
+  const median = dusd?.ok ? fromP14(dusd.price) : null;
+  const line = guard ? fromP14(guard.trigger) : draft.trigger;
+  const armed = guard !== null && tag<GuardState>(guard.state) === 'Armed';
+  const trace = useTrace(dusd, armed ? 'armed' : 'watching', fires);
+
+  // the room flashes when the guard we are looking at fires
+  const watching = useRef<bigint | null>(null);
+  useEffect(() => {
+    if (guards === null) return;
+    const was = watching.current;
+    const f = was !== null ? guards.find((g) => g.id === was) : undefined;
+    const out = f && fired(f);
+    if (out) {
+      setFires((n) => n + 1);
+      setToast({ msg: `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD → ${amount(out.amount_out)} SAFE.`, kind: 'ok' });
+    }
+    watching.current = guard?.id ?? null;
+  }, [guards, guard]);
+
   // ───────── doing things ─────────
   const run = async (label: string, fn: () => Promise<unknown>, ctx: 'tripwire' | 'faucet' | 'feed' = 'tripwire', ok?: string) => {
     if (work) return;
@@ -148,15 +175,17 @@ export function Guards() {
     disconnect();
     setWallet(null);
   };
-
-  const live = guards?.filter((g) => isLive(g, ledger)) ?? [];
-  const liveOnDusd = live.find((g) => g.watch === DUSD);
-  const past = guards?.filter((g) => !isLive(g, ledger)).sort((a, b) => Number(b.id - a.id)) ?? [];
-  const fireTx = (id: bigint) => events?.find((e) => e.kind === 'guard_fired' && e.id === id)?.hash;
-  // some events carry only the guard's number, so "yours" is also told by your guards' numbers
-  const myIds = new Set(guards?.map((g) => String(g.id)));
-  const isMine = (e: TwEvent) => e.owner === wallet?.address || (e.kind !== 'market_set' && myIds.has(String(e.id)));
-  const median = dusd?.ok ? fromP14(dusd.price) : null;
+  const takeDusd = () => wallet && run('Taking DUSD', () => faucet(wallet, DUSD), 'faucet', '1,000 DUSD are in your wallet.');
+  const fund = () => wallet && run('Funding', () => friendbot(wallet.address), 'tripwire', 'Funded with testnet XLM.');
+  const setFeeds = (token: string, label: string) =>
+    wallet &&
+    run(
+      label,
+      async () => {
+        for (const f of TESTNET.feeds) await setFeed(wallet, f, token, ONE);
+      },
+      'feed',
+    );
 
   const capUnits = draft.cap === '' ? (bal?.dusd ?? 0n) : toUnits(Number(draft.cap) || 0);
   const create = () =>
@@ -175,219 +204,274 @@ export function Guards() {
       'tripwire',
       `Guard drawn at ${draft.trigger.toFixed(3)}.`,
     );
-  const setFeeds = (token: string, label: string) =>
-    wallet &&
-    run(
-      label,
-      async () => {
-        for (const f of TESTNET.feeds) await setFeed(wallet, f, token, ONE);
-      },
-      'feed',
+
+  // ───────── the left side: one state at a time ─────────
+  let state: React.ReactNode;
+  let wireLabel = 'your line';
+  let drag: ((v: number) => void) | undefined;
+
+  if (!wallet) {
+    state = (
+      <>
+        <h1 className="gd-h1">
+          Guard your <em>own</em> coins.
+        </h1>
+        <p className="say">
+          Connect a wallet on Stellar testnet and draw a line under a dollar. If it falls through, Tripwire swaps you out. Your coins
+          stay in your wallet until then.
+        </p>
+        <div className="acts">
+          <button className="btn" disabled={!resumed || !!work} onClick={connect}>
+            {work === 'Connecting' && <span className="spin" />}
+            {resumed ? 'Connect Freighter' : 'Looking for your wallet'}
+          </button>
+          <button className="btn-text" disabled={!!work} onClick={testWallet}>
+            {work === 'Making a test wallet' ? 'Making one…' : 'Use a test wallet instead'}
+          </button>
+        </div>
+        {noFreighter && (
+          <p className="say gd-after">
+            Freighter isn’t in this browser.{' '}
+            <a href="https://www.freighter.app" target="_blank" rel="noreferrer">
+              Get Freighter ↗
+            </a>
+            , switch it to Testnet and connect again. Or use a test wallet: nothing to install.
+          </p>
+        )}
+      </>
     );
+  } else if (guard) {
+    const p = pv[String(guard.id)] ?? null;
+    const below = median !== null && median < line;
+    const left = armed ? Math.max(0, Number(guard.armed_at) + Number(guard.confirm_secs) - now) : 0;
+    const pays = p && p.quote_out > 0n ? p.quote_out - (p.quote_out * BigInt(guard.tip_bps)) / 10_000n : null;
+    const days = ledger ? Math.floor(((guard.expiration_ledger - ledger) * LEDGER_SECS) / 86_400) : null;
+    const amt = amount(p?.amount_in ?? guard.cap, 0);
+    const paysNow = pays !== null && (
+      <>
+        {' '}
+        Right now {amt} DUSD would get you <b>{amount(pays)} SAFE</b>.
+      </>
+    );
+
+    let word = 'Watching';
+    let tone: Tone = '';
+    let say: React.ReactNode = (
+      <>
+        If DUSD stays under your line for {duration(Number(guard.confirm_secs))}, Tripwire swaps it into SAFE.{paysNow}
+      </>
+    );
+    let canPoke = false;
+    if (p && !p.watch.ok) {
+      word = 'Unsure';
+      say = 'The DUSD feeds disagree or are stale, so there is no price to trust. The guard holds still until two agree.';
+    } else if (armed && !below) {
+      [word, tone, canPoke] = ['Armed', 'amber', true];
+      say = 'Back above your line. The keeper stands it down on its next check.';
+    } else if (armed && left > 0) {
+      [word, tone] = ['Armed', 'amber'];
+      say = <>Under your line. It swaps in {duration(left)} if it stays there.{paysNow}</>;
+    } else if (armed) {
+      [word, tone, canPoke] = ['Swapping', 'red', true];
+      say = <>The wait is over. The keeper swaps on its next check, or run it yourself.{paysNow}</>;
+    } else if (below) {
+      [word, tone, canPoke] = ['Under the line', 'red', true];
+      say = 'The keeper arms it on its next check, or run it yourself.';
+    }
+    wireLabel = `guard #${guard.id}${days !== null ? ` · ${days} day${days === 1 ? '' : 's'} left` : ''}`;
+
+    state = (
+      <>
+        <div className="read">
+          <span className="sym">DUSD price</span>
+          <span className={`big-num${below ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(4)}</span>
+        </div>
+        <h1 className={`word ${tone}`}>
+          {word}
+          {armed && left > 0 && <small>{left}s</small>}
+        </h1>
+        {armed && left > 0 && (
+          <div className="fuse" aria-hidden="true">
+            <i style={{ width: `${(left / Number(guard.confirm_secs)) * 100}%` }} />
+          </div>
+        )}
+        <p className="say">
+          {say}
+          {p && !p.exit.ok && (
+            <>
+              {' '}
+              SAFE has no fresh price, so it won’t swap until it does.{' '}
+              <button className="btn-text" disabled={!!work} onClick={() => setFeeds(SAFE, 'Refreshing SAFE prices')}>
+                Refresh SAFE prices
+              </button>
+            </>
+          )}
+        </p>
+        <div className="acts">
+          {canPoke && (
+            <button className="btn" disabled={!!work} onClick={() => run('Running the keeper', () => poke(wallet, guard.id))}>
+              {work === 'Running the keeper' && <span className="spin" />}
+              Run the keeper now
+            </button>
+          )}
+          <button
+            className="btn-text"
+            disabled={!!work}
+            onClick={() => run('Cancelling', () => cancelGuard(wallet, guard.id), 'tripwire', `Guard #${guard.id} cancelled.`)}
+          >
+            {work === 'Cancelling' ? 'Cancelling…' : 'Cancel guard'}
+          </button>
+        </div>
+      </>
+    );
+  } else {
+    drag = (v) => setDraft({ ...draft, trigger: v });
+    wireLabel = 'your line · drag';
+    const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
+    const noDusd = bal !== null && bal.dusd === 0n;
+
+    let primary: React.ReactNode;
+    if (funded === false)
+      primary = (
+        <button className="btn" disabled={!!work} onClick={fund}>
+          {work === 'Funding' && <span className="spin" />}
+          Fund with testnet XLM
+        </button>
+      );
+    else if (noDusd)
+      primary = (
+        <button className="btn" disabled={!!work} onClick={takeDusd}>
+          {work === 'Taking DUSD' && <span className="spin" />}
+          Take 1,000 test DUSD
+        </button>
+      );
+    else
+      primary = (
+        <button className="btn" disabled={!!work || capUnits <= 0n || guards === null} onClick={create}>
+          {work === 'Guarding' && <span className="spin" />}
+          {`Guard ${amount(capUnits, 0)} DUSD at ${draft.trigger.toFixed(3)}`}
+        </button>
+      );
+
+    state = (
+      <>
+        <div className="read">
+          <span className="sym">Your line</span>
+          <span className="big-num line">{draft.trigger.toFixed(3)}</span>
+        </div>
+        <p className="gd-sentence">
+          Guard{' '}
+          <input
+            className="gd-amt"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            aria-label="DUSD to guard"
+            placeholder={bal ? amount(bal.dusd, 0) : '0'}
+            value={draft.cap}
+            onChange={(e) => set({ cap: e.target.value })}
+            style={{ width: `${Math.max(3, (draft.cap || (bal ? amount(bal.dusd, 0) : '0')).length) + 0.6}ch` }}
+          />{' '}
+          DUSD. If it stays under <span className="gd-red">{draft.trigger.toFixed(3)}</span> for{' '}
+          <Choice value={draft.confirmSecs} options={[30, 120, 600]} show={wait} onPick={(v) => set({ confirmSecs: v })} label="How long" />,
+          swap it into SAFE.
+        </p>
+        {more ? (
+          <p className="gd-sentence two">
+            Accept up to <Choice value={draft.slippageBps} options={[100, 300, 500]} show={(b) => `${b / 100}%`} onPick={(v) => set({ slippageBps: v })} label="Slippage" />{' '}
+            under the oracle price, tip the keeper{' '}
+            <Choice value={draft.tipBps} options={[0, 10, 50]} show={(b) => (b ? `${b / 100}%` : 'nothing')} onPick={(v) => set({ tipBps: v })} label="Keeper tip" />, and
+            stop after <Choice value={draft.days} options={[7, 30, 90]} show={(d) => `${d} days`} onPick={(v) => set({ days: v })} label="Expires" />.
+          </p>
+        ) : (
+          <button className="btn-text gd-more" onClick={() => setMore(true)}>
+            Slippage, keeper tip, expiry
+          </button>
+        )}
+        {median !== null && median < draft.trigger && (
+          <p className="say gd-warn">
+            DUSD is at {median.toFixed(3)} right now, under this line, so it would swap about {duration(draft.confirmSecs)} after you sign.
+            Anyone can move the demo price.{' '}
+            <button className="btn-text" disabled={!!work} onClick={() => setFeeds(DUSD, 'Setting DUSD to 1.000')}>
+              Set DUSD back to 1.000
+            </button>
+          </p>
+        )}
+        {safe && !safe.ok && (
+          <p className="say gd-warn">
+            SAFE has no fresh price, and Tripwire never swaps into a coin it can’t price.{' '}
+            <button className="btn-text" disabled={!!work} onClick={() => setFeeds(SAFE, 'Refreshing SAFE prices')}>
+              Refresh SAFE prices
+            </button>
+          </p>
+        )}
+        <div className="acts">
+          {primary}
+          {!noDusd && funded !== false && (
+            <button className="btn-text" disabled={!!work} onClick={takeDusd}>
+              {work === 'Taking DUSD' ? 'Taking…' : 'Take 1,000 test DUSD'}
+            </button>
+          )}
+        </div>
+        <p className="say gd-after">
+          {funded === false
+            ? 'A new testnet account needs a little XLM for fees. Friendbot gives it for free.'
+            : `One signature. Your DUSD stays in your wallet until it fires${wallet.kind === 'freighter' ? '; Freighter asks first' : ''}.`}
+        </p>
+      </>
+    );
+  }
+
+  // on a phone the wallet line leaves the top bar and closes the screen instead
+  const walletLine = wallet && (
+    <p className="gd-wallet">
+      <a href={`${TESTNET.explorer}/account/${wallet.address}`} target="_blank" rel="noreferrer">
+        {short(wallet.address, 4)} ↗
+      </a>
+      {bal && ` · ${amount(bal.safe, 0)} SAFE`}
+      <button className="btn-text" onClick={leave}>
+        {wallet.kind === 'freighter' ? 'Disconnect' : 'Switch wallet'}
+      </button>
+    </p>
+  );
 
   return (
     <main className="gd">
-      <AppBar here="guards" />
+      <div className="lab gd-top">
+        <AppBar here="guards">
+          {wallet ? (
+            <span className="purse">
+              <a href={`${TESTNET.explorer}/account/${wallet.address}`} target="_blank" rel="noreferrer">
+                {bal ? `${amount(bal.dusd, 0)} DUSD` : short(wallet.address, 4)}
+                {bal && <span className="purse-more"> · {amount(bal.safe, 0)} SAFE</span>}
+              </a>{' '}
+              <button className="btn-text purse-out" onClick={leave}>
+                {wallet.kind === 'freighter' ? 'Disconnect' : 'Switch wallet'}
+              </button>
+            </span>
+          ) : (
+            <span className="purse">Stellar testnet</span>
+          )}
+        </AppBar>
 
-      {!wallet ? (
-        <section className="gd-hello">
-          <div className="gd-wire" aria-hidden="true">
-            <Wire room={90} pulse={resumed ? 1 : undefined} />
-          </div>
-          <div className="wrap gd-hello-in">
-            <h1>
-              Guard your <em>own</em> coins.
-            </h1>
-            <p className="say">
-              Connect your wallet on Stellar testnet and draw a line under a dollar. If it falls through, Tripwire swaps you out. Your
-              coins stay in your wallet until then.
-            </p>
-            <div className="acts">
-              <button className="btn" disabled={!resumed || !!work} onClick={connect}>
-                {work === 'Connecting' && <span className="spin" />}
-                {resumed ? 'Connect Freighter' : 'Looking for your wallet'}
-              </button>
-              <button className="btn-text" disabled={!!work} onClick={testWallet}>
-                {work === 'Making a test wallet' ? 'Making one…' : 'Use a test wallet instead'}
-              </button>
-            </div>
-            {noFreighter && (
-              <p className="gd-hint">
-                Freighter isn’t in this browser.{' '}
-                <a href="https://www.freighter.app" target="_blank" rel="noreferrer">
-                  Get Freighter ↗
-                </a>
-                , switch it to Testnet and connect again. Or use a test wallet: nothing to install.
-              </p>
-            )}
+        <section className="lab-state wrap">
+          {state}
+          {walletLine}
+        </section>
+
+        <section className="inst" aria-label="DUSD price and your line">
+          <div className="faders" ref={box}>
+            <PriceTrace trace={trace} now={now} median={median} line={line} />
+            <Peg />
+            <PriceMark market={dusd} line={line} name="DUSD now" />
+            <LineWire box={box} line={line} label={wireLabel} onLine={drag} />
           </div>
         </section>
-      ) : (
-        <div className="gd-cols wrap">
-          {/* ───── left: your money and a new line ───── */}
-          <section className="gd-left">
-            <div className="gd-purse">
-              <span className="gd-kind">
-                {wallet.kind === 'freighter' ? 'Freighter' : 'Test wallet in this browser'} ·{' '}
-                <a href={`${TESTNET.explorer}/account/${wallet.address}`} target="_blank" rel="noreferrer">
-                  {short(wallet.address, 4)} ↗
-                </a>{' '}
-                ·{' '}
-                <button className="btn-text" onClick={leave}>
-                  {wallet.kind === 'freighter' ? 'Disconnect' : 'Switch wallet'}
-                </button>
-              </span>
-              <span className="gd-bal">
-                {bal ? amount(bal.dusd) : '—'} <small>DUSD</small>
-              </span>
-              <span className="gd-bal two">
-                {bal ? amount(bal.safe) : '—'} <small>SAFE</small>
-              </span>
-              <div className="acts">
-                {funded === false ? (
-                  <button className="btn" disabled={!!work} onClick={() => run('Funding', () => friendbot(wallet.address), 'tripwire', 'Funded with testnet XLM.')}>
-                    {work === 'Funding' && <span className="spin" />}
-                    Fund with testnet XLM
-                  </button>
-                ) : (
-                  <button className="btn-text" disabled={!!work} onClick={() => run('Taking DUSD', () => faucet(wallet, DUSD), 'faucet', '1,000 DUSD are in your wallet.')}>
-                    {work === 'Taking DUSD' ? 'Taking…' : 'Take 1,000 test DUSD'}
-                  </button>
-                )}
-              </div>
-              {funded === false && <p className="gd-hint">A new testnet account needs a little XLM for fees. Friendbot gives it for free.</p>}
-            </div>
+      </div>
 
-            {liveOnDusd ? (
-              <p className="gd-hint big">You have a live guard on DUSD. Cancel it to draw a different line: one live guard per coin.</p>
-            ) : (
-              <div className="gd-form">
-                <h2>Draw a line</h2>
-                <div className="gd-line">
-                  <span className="gd-line-num">{draft.trigger.toFixed(3)}</span>
-                  <span className="gd-line-sub">{((1 - draft.trigger) * 100).toFixed(1)}% under $1</span>
-                </div>
-                <input
-                  className="line-range"
-                  type="range"
-                  min={0.9}
-                  max={0.995}
-                  step={0.005}
-                  value={draft.trigger}
-                  onChange={(e) => setDraft({ ...draft, trigger: Number(e.target.value) })}
-                  aria-label="Your line"
-                />
-                <label className="gd-field">
-                  <span>Move up to</span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    placeholder={bal ? amount(bal.dusd, 0).replace(/,/g, '') : '0'}
-                    value={draft.cap}
-                    onChange={(e) => setDraft({ ...draft, cap: e.target.value })}
-                  />
-                  <span>DUSD</span>
-                </label>
-                <p className="gd-row">
-                  <span>Swap into</span> SAFE, through Soroswap
-                </p>
-                <Pick
-                  label="Wait below the line"
-                  value={draft.confirmSecs}
-                  options={[30, 120, 600]}
-                  show={(s) => (s < 60 ? `${s} s` : `${s / 60} min`)}
-                  onPick={(v) => setDraft({ ...draft, confirmSecs: v })}
-                />
-                {more && (
-                  <>
-                    <Pick label="Max slippage" value={draft.slippageBps} options={[100, 300, 500]} show={(b) => `${b / 100}%`} onPick={(v) => setDraft({ ...draft, slippageBps: v })} />
-                    <Pick label="Keeper tip" value={draft.tipBps} options={[0, 10, 50]} show={(b) => (b ? `${b / 100}%` : 'none')} onPick={(v) => setDraft({ ...draft, tipBps: v })} />
-                    <Pick label="Expires in" value={draft.days} options={[7, 30, 90]} show={(d) => `${d} days`} onPick={(v) => setDraft({ ...draft, days: v })} />
-                  </>
-                )}
-                <button className="btn-text gd-more" onClick={() => setMore(!more)}>
-                  {more ? 'Fewer settings' : 'More settings'}
-                </button>
+      {wallet && <History past={past} events={events} me={wallet.address} mine={new Set(guards?.map((g) => String(g.id)))} now={now} />}
 
-                {median !== null && median < draft.trigger && (
-                  <p className="gd-hint">
-                    DUSD is at {median.toFixed(3)} right now, under this line, so the guard would fire about{' '}
-                    {duration(draft.confirmSecs)} after you draw it. The demo price is shared: anyone can move it in the demo.{' '}
-                    <button className="btn-text" disabled={!!work} onClick={() => setFeeds(DUSD, 'Setting DUSD to 1.000')}>
-                      Set DUSD back to 1.000
-                    </button>
-                  </p>
-                )}
-                {safe && !safe.ok && (
-                  <p className="gd-hint">
-                    SAFE has no fresh price, and Tripwire never swaps into a coin it can’t price.{' '}
-                    <button className="btn-text" disabled={!!work} onClick={() => setFeeds(SAFE, 'Refreshing SAFE prices')}>
-                      Refresh SAFE prices
-                    </button>
-                  </p>
-                )}
-
-                <div className="acts">
-                  <button className="btn" disabled={!!work || capUnits <= 0n || funded === false} onClick={create}>
-                    {work === 'Guarding' && <span className="spin" />}
-                    {capUnits > 0n ? `Guard ${amount(capUnits, 0)} DUSD at ${draft.trigger.toFixed(3)}` : 'Take some DUSD first'}
-                  </button>
-                </div>
-                <p className="gd-note">
-                  One signature creates the guard and lets Tripwire move up to {amount(capUnits, 0)} DUSD for {draft.days} days. Your DUSD stays
-                  in your wallet until it fires.
-                  {wallet.kind === 'freighter' && ' Freighter will ask you to sign.'}
-                </p>
-              </div>
-            )}
-          </section>
-
-          {/* ───── right: your guards and what happens on chain ───── */}
-          <section className="gd-right">
-            <h2>Your guards</h2>
-            {guards === null ? (
-              <p className="gd-hint">Reading the chain…</p>
-            ) : !live.length && !past.length ? (
-              <p className="gd-hint big">No guards yet. Draw your first line.</p>
-            ) : null}
-            {live.map((g) => (
-              <GuardView
-                key={String(g.id)}
-                g={g}
-                pv={pv[String(g.id)] ?? null}
-                now={now}
-                ledger={ledger}
-                busy={!!work}
-                onCancel={() => run('Cancelling', () => cancelGuard(wallet, g.id), 'tripwire', `Guard #${g.id} cancelled.`)}
-                onPoke={() => run('Running the keeper', () => poke(wallet, g.id))}
-              />
-            ))}
-            {past.length > 0 && (
-              <ul className="gd-past">
-                {past.map((g) => (
-                  <PastRow key={String(g.id)} g={g} ledger={ledger} hash={fireTx(g.id)} />
-                ))}
-              </ul>
-            )}
-
-            <h2 className="gd-h2-feed">Live on testnet</h2>
-            <ul className="gd-feed">
-              {events === null && <li className="dim">Reading recent events…</li>}
-              {events?.length === 0 && <li className="dim">Nothing in the last 12 hours.</li>}
-              {events?.map((e) => (
-                <li key={`${e.hash}${e.kind}${String(e.id)}`} className={`${e.kind}${isMine(e) ? ' mine' : ''}`}>
-                  <span>{describe(e, isMine(e))}</span>
-                  <a href={`${TESTNET.explorer}/tx/${e.hash}`} target="_blank" rel="noreferrer">
-                    {ago(now - e.at)} ↗
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </div>
-      )}
-
+      {fires > 0 && <div key={fires} className="flash" aria-hidden="true" />}
       {work && wallet?.kind === 'freighter' && <div className="gd-sign">Check Freighter: {work.toLowerCase()}…</div>}
       {toast && <Toast msg={toast.msg} kind={toast.kind} onClose={() => setToast(null)} />}
     </main>
@@ -396,184 +480,133 @@ export function Guards() {
 
 // ───────────────────────── pieces ─────────────────────────
 
-function Pick({ label, value, options, show, onPick }: { label: string; value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void }) {
+/** A word in a sentence that can be one of a few values. */
+function Choice({ value, options, show, onPick, label }: { value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void; label: string }) {
   return (
-    <div className="gd-row" role="group" aria-label={label}>
-      <span>{label}</span>
+    <span className="choice" role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o} className={`pick${o === value ? ' on' : ''}`} aria-pressed={o === value} onClick={() => onPick(o)}>
           {show(o)}
         </button>
       ))}
-    </div>
+    </span>
   );
 }
 
-/** Where the price sits against your line, from 0.90 to 1.02. */
-function Gauge({ line, price }: { line: number; price: number | null }) {
-  const x = (p: number) => `${((Math.min(1.02, Math.max(0.9, p)) - 0.9) / 0.12) * 100}%`;
-  return (
-    <div className="gauge" aria-hidden="true">
-      <i className="g-rail" />
-      <i className="g-peg" style={{ left: x(1) }}>
-        <span>$1</span>
-      </i>
-      <i className="g-line" style={{ left: x(line) }} />
-      {price !== null && <i className={`g-dot${price < line ? ' below' : ''}`} style={{ left: x(price) }} />}
-    </div>
-  );
-}
-
-function GuardView(props: { g: Guard; pv: Preview | null; now: number; ledger: number; busy: boolean; onCancel: () => void; onPoke: () => void }) {
-  const { g, pv, now, ledger } = props;
-  const state = tag<GuardState>(g.state);
-  const line = fromP14(g.trigger);
-  const price = pv?.watch.ok ? fromP14(pv.watch.price) : null;
-  const below = price !== null && price < line;
-  const fireAt = Number(g.armed_at) + Number(g.confirm_secs);
-  const left = state === 'Armed' ? Math.max(0, fireAt - now) : 0;
-  const daysLeft = ledger ? ((g.expiration_ledger - ledger) * LEDGER_SECS) / 86_400 : null;
-  const getOut = pv && pv.quote_out > 0n ? pv.quote_out - (pv.quote_out * BigInt(g.tip_bps)) / 10_000n : null;
-
-  let word = 'Watching';
-  let tone = '';
-  let say = `Swaps into SAFE if DUSD stays under ${line.toFixed(3)} for ${duration(Number(g.confirm_secs))}.`;
-  let canPoke = false;
-  if (pv && !pv.watch.ok) {
-    word = 'Unsure';
-    say = 'The DUSD feeds disagree or are stale, so there’s no price to trust. It holds still until two agree.';
-  } else if (state === 'Armed' && !below) {
-    word = 'Armed';
-    tone = 'amber';
-    say = 'Back above the line. The keeper stands it down on its next check.';
-    canPoke = true;
-  } else if (state === 'Armed' && left > 0) {
-    word = 'Armed';
-    tone = 'amber';
-    say = `Under the line. It swaps in ${duration(left)} if it stays there.`;
-  } else if (state === 'Armed') {
-    word = 'Swapping';
-    tone = 'red';
-    say = 'The wait is over. The keeper swaps on its next check, or run it yourself.';
-    canPoke = true;
-  } else if (below) {
-    word = 'Under the line';
-    tone = 'red';
-    say = 'The keeper arms it on its next check, or run it yourself.';
-    canPoke = true;
-  }
+/** What happened on chain: your past guards, or everyone's recent events. */
+function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEvent[] | null; me: string; mine: Set<string>; now: number }) {
+  const [who, setWho] = useState<'you' | 'all' | null>(null);
+  const [all, setAll] = useState(false);
+  const show = who ?? (past.length ? 'you' : 'all');
+  // the transaction that ended it, if it is still in the window of recent events
+  const endTx = (id: bigint, kind: string) => events?.find((e) => e.kind === kind && e.id === id)?.hash;
+  const isMine = (e: TwEvent) => e.owner === me || (e.kind !== 'market_set' && mine.has(String(e.id)));
+  const list = events ? (all ? events : events.slice(0, 8)) : null;
 
   return (
-    <article className={`gv ${tone}`}>
-      <div className="gv-top">
-        <span>
-          #{String(g.id)} · {amount(pv?.amount_in ?? g.cap, 0)} DUSD → SAFE
-        </span>
-        <button className="btn-text" disabled={props.busy} onClick={props.onCancel}>
-          Cancel
+    <section className="gd-hist wrap">
+      <h2>
+        <button className={show === 'you' ? 'on' : ''} aria-pressed={show === 'you'} onClick={() => setWho('you')}>
+          Your guards
         </button>
-      </div>
-      <h3 className={`word ${tone}`}>
-        {word}
-        {state === 'Armed' && left > 0 && <small>{left}s</small>}
-      </h3>
-      {state === 'Armed' && left > 0 && (
-        <div className="fuse" aria-hidden="true">
-          <i style={{ width: `${(left / Number(g.confirm_secs)) * 100}%` }} />
-        </div>
-      )}
-      <Gauge line={line} price={price} />
-      <p className="gv-say">{say}</p>
-      <dl className="gv-facts">
-        <div>
-          <dt>Your line</dt>
-          <dd>{line.toFixed(3)}</dd>
-        </div>
-        <div>
-          <dt>DUSD now</dt>
-          <dd className={below ? 'below' : ''}>{price === null ? '—' : price.toFixed(4)}</dd>
-        </div>
-        <div>
-          <dt>If it fired now</dt>
-          <dd>{getOut === null ? '—' : `${amount(getOut)} SAFE`}</dd>
-        </div>
-        <div>
-          <dt>Expires</dt>
-          <dd>{daysLeft === null ? '—' : daysLeft >= 1 ? `in ${Math.floor(daysLeft)} days` : 'today'}</dd>
-        </div>
-      </dl>
-      {pv && !pv.exit.ok && <p className="gd-hint">SAFE has no fresh price right now, so it won’t swap until it does.</p>}
-      {canPoke && (
-        <div className="acts">
-          <button className="btn" disabled={props.busy} onClick={props.onPoke}>
-            Run the keeper now
-          </button>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function PastRow({ g, ledger, hash }: { g: Guard; ledger: number; hash?: string }) {
-  const f = fired(g);
-  const state = tag<GuardState>(g.state);
-  const what = f ? 'Fired' : state === 'Cancelled' ? 'Cancelled' : ledger && g.expiration_ledger <= ledger ? 'Expired' : state;
-  return (
-    <li className={f ? 'fired' : ''}>
-      <span className="gp-id">#{String(g.id)}</span>
-      <span className="gp-what">{what}</span>
-      <span className="gp-more">
-        {f ? (
-          <>
-            {amount(f.amount_in)} DUSD → {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(4)}
-          </>
+        <button className={show === 'all' ? 'on' : ''} aria-pressed={show === 'all'} onClick={() => setWho('all')}>
+          Everyone
+        </button>
+      </h2>
+      {show === 'you' ? (
+        past.length ? (
+          <ul className="gd-rows">
+            {past.map((g) => {
+              const f = fired(g);
+              const st = tag<GuardState>(g.state);
+              const hash = endTx(g.id, f ? 'guard_fired' : 'guard_cancelled');
+              return (
+                <li key={String(g.id)} className={f ? 'fired' : ''}>
+                  <span className="r-id">#{String(g.id)}</span>
+                  <span className="r-what">
+                    {f ? (
+                      <>
+                        <b>Fired</b> {amount(f.amount_in)} DUSD → {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(4)}
+                      </>
+                    ) : (
+                      <>
+                        <b>{st === 'Cancelled' ? 'Cancelled' : st === 'Watching' || st === 'Armed' ? 'Expired' : st}</b> line{' '}
+                        {fromP14(g.trigger).toFixed(3)}
+                      </>
+                    )}
+                  </span>
+                  {hash ? (
+                    <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
+                      on chain ↗
+                    </a>
+                  ) : (
+                    <span />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         ) : (
-          <>line {fromP14(g.trigger).toFixed(3)}</>
-        )}
-      </span>
-      {hash ? (
-        <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
-          tx ↗
-        </a>
+          <p className="say">Nothing yet. Your guards land here when they fire, expire or are cancelled.</p>
+        )
       ) : (
-        <span />
+        <>
+          <ul className="gd-rows">
+            {list === null && <li className="dim">Reading recent events…</li>}
+            {list?.length === 0 && <li className="dim">Nothing in the last 12 hours.</li>}
+            {list?.map((e) => (
+              <li key={`${e.hash}${e.kind}${String(e.id)}`} className={`${e.kind}${isMine(e) ? ' mine' : ''}`}>
+                <span className="r-id">{e.kind === 'market_set' ? '' : `#${String(e.id)}`}</span>
+                <span className="r-what">{describe(e, isMine(e))}</span>
+                <a href={`${TESTNET.explorer}/tx/${e.hash}`} target="_blank" rel="noreferrer">
+                  {ago(now - e.at)} ↗
+                </a>
+              </li>
+            ))}
+          </ul>
+          {events && events.length > 8 && (
+            <button className="btn-text gd-more" onClick={() => setAll(!all)}>
+              {all ? 'Fewer' : `All ${events.length} from the last 12 hours`}
+            </button>
+          )}
+        </>
       )}
-    </li>
+    </section>
   );
 }
 
 function describe(e: TwEvent, mine: boolean) {
-  const who = `${mine ? 'Your guard' : 'Guard'} #${String(e.id)}`;
   const d = e.data as Record<string, bigint | string>;
+  const you = mine ? <em>yours</em> : null;
   switch (e.kind) {
     case 'guard_created':
       return (
         <>
-          <b>{who}</b> drawn at {fromP14(d.trigger as bigint).toFixed(3)}
+          <b>Drawn</b> at {fromP14(d.trigger as bigint).toFixed(3)} {you}
         </>
       );
     case 'guard_armed':
       return (
         <>
-          <b>{who}</b> armed at {fromP14(d.price as bigint).toFixed(4)}
+          <b>Armed</b> at {fromP14(d.price as bigint).toFixed(4)} {you}
         </>
       );
     case 'guard_disarmed':
       return (
         <>
-          <b>{who}</b> stood down at {fromP14(d.price as bigint).toFixed(4)}
+          <b>Stood down</b> at {fromP14(d.price as bigint).toFixed(4)} {you}
         </>
       );
     case 'guard_fired':
       return (
         <>
-          <b>{who} fired</b> {amount(d.amount_in as bigint)} DUSD → {amount(d.amount_out as bigint)} SAFE
+          <b>Fired</b> {amount(d.amount_in as bigint)} DUSD → {amount(d.amount_out as bigint)} SAFE {you}
         </>
       );
     case 'guard_cancelled':
       return (
         <>
-          <b>{who}</b> cancelled
+          <b>Cancelled</b> {you}
         </>
       );
     case 'market_set':
