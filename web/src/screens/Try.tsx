@@ -64,6 +64,8 @@ export function Try() {
   const [pending, setPending] = useState<(number | null)[]>([null, null, null]);
   const [flash, setFlash] = useState(0);
   const [guarding, setGuarding] = useState(false);
+  // what the click is about to do, fixed when it starts (balances change on the way)
+  const [setupSay, setSetupSay] = useState('');
   const [guardProg, setGuardProg] = useState(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const keeperBusy = useRef(false);
@@ -221,6 +223,17 @@ export function Try() {
 
   const start = () =>
     run(async () => {
+      const at = line.toFixed(3);
+      const one = toUnits(1);
+      setSetupSay(
+        !wallet
+          ? `A test wallet, 1,000 free DUSD, and your guard at ${at}. About 20 seconds.`
+          : bal && bal.dusd >= one
+            ? `Putting the price sources back to 1.000, then your guard at ${at}. About 15 seconds.`
+            : bal && bal.safe >= one
+              ? `Swapping your ${amount(bal.safe)} SAFE back to DUSD, then your guard at ${at}. About 20 seconds.`
+              : `1,000 free DUSD and your guard at ${at}. About 20 seconds.`,
+      );
       setGuarding(true);
       try {
         setWork('Creating a test wallet');
@@ -322,7 +335,7 @@ export function Try() {
     },
   };
   // while the first click works: a wallet, free coins, then the guard
-  const setUp = guarding ? { word: 'Setting up', tone: '', text: `A test wallet, ${dusdNow} free DUSD, and your guard at ${line.toFixed(3)}. About 20 seconds.` } : null;
+  const setUp = guarding ? { word: 'Setting up', tone: '', text: setupSay } : null;
   const moved = FEED_NAMES.filter((_, i) => pending[i] !== null);
   // the sources are shared: someone may have left them crashed or apart before you came
   const leftOff =
@@ -403,7 +416,7 @@ export function Try() {
           <span className="sym">DUSD price</span>
           <span className={`big-num${median !== null && median < trigger ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(3)}</span>
         </div>
-        {phase === 'out' && rec ? (
+        {phase === 'out' && rec && !guarding ? (
           <div className="out">
             <span>
               {amount(rec.amount_in, 0)} DUSD
@@ -428,7 +441,7 @@ export function Try() {
         )}
         <p className="say">
           {c.text}
-          {phase === 'out' && hash && !moved.length && (
+          {phase === 'out' && hash && !moved.length && !guarding && (
             <>
               {' '}
               <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
