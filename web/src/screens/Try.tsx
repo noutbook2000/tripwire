@@ -516,7 +516,7 @@ function Instrument(props: {
         <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
         <Scale box={box} />
         <Peg />
-        <PriceMark market={market} line={line} name="DUSD price · middle of 3 sources" />
+        <PriceMark market={market} line={line} name="DUSD price" />
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {
             const p = cur[i];

@@ -57,7 +57,7 @@ Each promise on the site, and where to check it:
 | One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
-| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too; see [The keeper](#the-keeper). |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. It fired two visitors' guards on its own ([4bb5f0cc…](https://stellar.expert/explorer/testnet/tx/4bb5f0cc67b1bb63b66badbbbecf1d3bcee898b791ef745aa9d915562062eaf2)); see [The keeper](#the-keeper). |
 
 All 32 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
 
@@ -195,6 +195,15 @@ after their 30-second window ([04653289…](https://stellar.expert/explorer/test
 [40696db2…](https://stellar.expert/explorer/testnet/tx/40696db24c45bccff180e15d5aead19c928562c7b82fd5c3bea4673cf13a0de5)). Guard #3 was
 left armed, because its owner had no DUSD left to move; when the feeds came back to $1.00 the
 keeper disarmed it ([37ecda60…](https://stellar.expert/explorer/testnet/tx/37ecda605607b0eb2d23f54cfdc9b70ba193aee8015d5e417530fe8cf72d0910)).
+
+And on the current contract, with nobody watching (Dec 18, 2026): at 19:07 UTC a visitor crashed
+the demo price, and two other visitors' guards, #7 (drawn at 12:41) and #10, were under their
+line. The keeper's account for that run (`GBCI…FWFJ`, funded by Friendbot at 18:49:05, when the
+scheduled run started) armed both ([df8f2d38…](https://stellar.expert/explorer/testnet/tx/df8f2d38825bee6641be91265314325915719af950acea2b8a6e899ccd1168c0),
+[14a936ff…](https://stellar.expert/explorer/testnet/tx/14a936ff77a307ec99f12a0f0becdb63adf5a5756bd38d0b83dd646d43a3c53f)) and fired
+both 50 seconds later: 1,000 DUSD for 948.00 SAFE ([4bb5f0cc…](https://stellar.expert/explorer/testnet/tx/4bb5f0cc67b1bb63b66badbbbecf1d3bcee898b791ef745aa9d915562062eaf2))
+and 909 DUSD for 846.84 SAFE ([fe4f3346…](https://stellar.expert/explorer/testnet/tx/fe4f3346db74b8c8f745ad76124269baac1713cdf3d26010775a8597958f2908)).
+The owners signed nothing after drawing their guards.
 
 ## How to run
 
