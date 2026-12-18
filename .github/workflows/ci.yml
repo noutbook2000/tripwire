@@ -1,0 +1,53 @@
+# Checks every push and pull request: the contract unit tests, the wasm build and the web app.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: unit tests (tripwire, demo-oracle, demo-token)
+        run: cargo test --workspace
+      # soroban-sdk 30 only builds wasm through the Stellar CLI, which shakes the contract spec
+      - uses: stellar/stellar-cli@v30.0.1
+      - name: wasm build
+        run: stellar contract build
+      - name: wasm sizes
+        run: ls -l target/wasm32v1-none/release/*.wasm
+
+  web:
+    name: web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: typecheck and build
+        run: npm run build

@@ -1,5 +1,7 @@
 # Tripwire
 
+[![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml) [![keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml)
+
 **A depeg guard for stablecoin holders on Stellar.** Keep your dollars in your own wallet.
 If one of them loses its peg, Tripwire swaps it for a coin you trust, at a price checked
 against several independent oracles. No custody, no bot you have to run, no one who can
@@ -125,6 +127,10 @@ Requirements: Rust with the `wasm32v1-none` target, [Stellar CLI](https://develo
 cargo test                              # 31 unit tests: tripwire, demo-oracle, demo-token
 stellar contract build                  # wasm in target/wasm32v1-none/release/
 ```
+
+The same two commands and the web build run on every push ([`ci.yml`](.github/workflows/ci.yml)).
+soroban-sdk 30 builds wasm only through the Stellar CLI, so plain `cargo build` for the wasm
+target stops with a message saying so.
 
 Run the whole flow on testnet yourself:
 
