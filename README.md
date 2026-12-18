@@ -41,7 +41,7 @@ Each promise on the site, and where to check it:
 
 | Claim | Check |
 | --- | --- |
-| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ea6ed83d…](https://stellar.expert/explorer/testnet/tx/ea6ed83d7669469c5906901f2b3551db6864827e998ecdbbfd0b3f292f88f7e7)); coins move inside the firing transaction ([99b11f6a…](https://stellar.expert/explorer/testnet/tx/99b11f6a31b43ebd634f627ce9fd08d941b4a76fd5e393e6ecd865f1c088d2ac)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`. |
+| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ac3b4b3b…](https://stellar.expert/explorer/testnet/tx/ac3b4b3b9a53684e8eede0ba5187d98a871190173075f9bf7f7736efc05aef3f)); coins move inside the firing transaction ([8ee14d0a…](https://stellar.expert/explorer/testnet/tx/8ee14d0a673c6b8aba28193c9732fb7e9ad9ec45b87a424a2a8ca21a582247c2)); `cancel_guard` sets the allowance back to zero ([da47005e…](https://stellar.expert/explorer/testnet/tx/da47005e606b0c6ca872283343851434ddbb3022949779706d3ff7c8287cb288)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
 | One lying oracle can't set it off | *Make one feed lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
@@ -90,12 +90,18 @@ standard SEP-40 interface, exactly as it would read Reflector or RedStone on mai
 
 | Contract | Address |
 | --- | --- |
-| Tripwire | `CBIRTALRY3TCC6MZISAP34GZWWW4PASF3O6LAXMBRJLIMHSYN5FOG5Z7` |
+| Tripwire | `CA66RF2LO3BQETVOPJKVYUDYAWMXYY7IX4JFNMVLG2HGF4FZY5UU5XLZ` |
 | DUSD (demo coin to protect) | `CBGPZ6LY5EUYZ4WBJG2TVEK3BKKSAXCBJJDDQ5IVV7C2F5MDY5DXHQHS` |
 | SAFE (demo exit coin) | `CAL7KW5PGM4XK7K25JA67LEMFN3GYQ6IXB2JQO7532QHCLR3O3OXVRS6` |
 | Demo feeds A, B, C | `CAY2PXJO…T3PD`, `CA76K3QK…6WTE`, `CD3ZGZL6…DLLI` |
 | Soroswap router (testnet) | `CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD` |
 | DUSD/SAFE Soroswap pair | `CDFVZYL4YA4PTWLVX24JKDQY32MAP2C2EURHOLO6ISTZZCTS3VKQ6U5M` |
+
+The first Tripwire contract, `CBIRTALRY3TCC6MZISAP34GZWWW4PASF3O6LAXMBRJLIMHSYN5FOG5Z7`
+(Dec 17–18), was replaced on Dec 18: its `cancel_guard` revoked the allowance with the current
+ledger number, which no longer matched what the owner had signed by the time the network ran it,
+so cancelling failed on chain. The contract has no upgrade function, so the fix is a new
+contract on the same coins, feeds and pool.
 
 Full list in [`deployments/testnet.json`](deployments/testnet.json). A recorded end-to-end run
 with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
@@ -143,7 +149,7 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
 - [GitHub Actions](.github/workflows/keeper.yml) runs it around the clock: a new run every five
   minutes, each watching for four and a half, so guards fire with the site closed.
 
-A recorded run with no page open (Dec 18, 2026): feeds A and B set to $0.93, then the keeper
+A recorded run with no page open (Dec 18, 2026, on the first contract): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
 [5611dc3f…](https://stellar.expert/explorer/testnet/tx/5611dc3faa397db2e1153ea70abb8b4204cce487d7a05369b4d02543dfec4ada)) and fired both
 after their 30-second window ([04653289…](https://stellar.expert/explorer/testnet/tx/046532896f4afcc2077cf891312bcc92ea6d836f3dd0113ffc4e6b5c9b3d69a7),

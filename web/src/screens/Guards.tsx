@@ -153,6 +153,9 @@ export function Guards() {
   const liveOnDusd = live.find((g) => g.watch === DUSD);
   const past = guards?.filter((g) => !isLive(g, ledger)).sort((a, b) => Number(b.id - a.id)) ?? [];
   const fireTx = (id: bigint) => events?.find((e) => e.kind === 'guard_fired' && e.id === id)?.hash;
+  // some events carry only the guard's number, so "yours" is also told by your guards' numbers
+  const myIds = new Set(guards?.map((g) => String(g.id)));
+  const isMine = (e: TwEvent) => e.owner === wallet?.address || (e.kind !== 'market_set' && myIds.has(String(e.id)));
   const median = dusd?.ok ? fromP14(dusd.price) : null;
 
   const capUnits = draft.cap === '' ? (bal?.dusd ?? 0n) : toUnits(Number(draft.cap) || 0);
@@ -373,8 +376,8 @@ export function Guards() {
               {events === null && <li className="dim">Reading recent events…</li>}
               {events?.length === 0 && <li className="dim">Nothing in the last 12 hours.</li>}
               {events?.map((e) => (
-                <li key={`${e.hash}${e.kind}${String(e.id)}`} className={`${e.kind}${e.owner === wallet.address ? ' mine' : ''}`}>
-                  <span>{describe(e, wallet.address)}</span>
+                <li key={`${e.hash}${e.kind}${String(e.id)}`} className={`${e.kind}${isMine(e) ? ' mine' : ''}`}>
+                  <span>{describe(e, isMine(e))}</span>
                   <a href={`${TESTNET.explorer}/tx/${e.hash}`} target="_blank" rel="noreferrer">
                     {ago(now - e.at)} ↗
                   </a>
@@ -539,8 +542,8 @@ function PastRow({ g, ledger, hash }: { g: Guard; ledger: number; hash?: string 
   );
 }
 
-function describe(e: TwEvent, me?: string) {
-  const who = `${e.owner && e.owner === me ? 'Your guard' : 'Guard'} #${String(e.id)}`;
+function describe(e: TwEvent, mine: boolean) {
+  const who = `${mine ? 'Your guard' : 'Guard'} #${String(e.id)}`;
   const d = e.data as Record<string, bigint | string>;
   switch (e.kind) {
     case 'guard_created':
