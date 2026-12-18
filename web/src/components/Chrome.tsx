@@ -21,7 +21,7 @@ export function Nav() {
         <nav className="nav-links">
           <a href="#/guards">Your guards</a>
           <a className="nav-go" href="#/try">
-            Try it <span>→</span>
+            Demo <span>→</span>
           </a>
         </nav>
       </div>

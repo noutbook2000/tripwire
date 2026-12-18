@@ -28,7 +28,7 @@ import {
 import type { Sent } from '../lib/soroban';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
-import { LineWire, Peg, PriceMark, PriceTrace, useTrace } from '../components/Room';
+import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, snap, under, useTrace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
 type Draft = { trigger: number; cap: string; confirmSecs: number; slippageBps: number; tipBps: number; days: number };
@@ -67,6 +67,7 @@ export function Guards() {
   const [events, setEvents] = useState<TwEvent[] | null>(null);
   const [draft, setDraft] = useState(DRAFT);
   const [more, setMore] = useState(false);
+  const [lineText, setLineText] = useState<string | null>(null); // the line as typed, while its field has focus
   const [work, setWork] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err'; tx?: string } | null>(null);
   const [noFreighter, setNoFreighter] = useState(false);
@@ -352,6 +353,22 @@ export function Guards() {
     wireLabel = 'your line · drag';
     const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
     const noDusd = bal !== null && bal.dusd === 0n;
+    // more than the wallet holds is allowed: when it fires it moves what is there, up to this
+    const over = bal !== null && !noDusd && draft.cap !== '' && capUnits > bal.dusd;
+    const gap = under(draft.trigger, median);
+    const typed = lineText === null ? null : readLine(lineText);
+    const badLine = lineText !== null && lineText.trim() !== '' && (typed === null || typed < LINE_MIN || typed > LINE_MAX);
+    const typeLine = (v: string) => {
+      setLineText(v);
+      const n = readLine(v);
+      if (n !== null && n >= LINE_MIN && n <= LINE_MAX) set({ trigger: n });
+    };
+    const stepLine = (by: number) => {
+      const v = snap(draft.trigger + by, LINE_MIN, LINE_MAX);
+      set({ trigger: v });
+      setLineText(v.toFixed(3));
+    };
+    const lineShown = lineText ?? draft.trigger.toFixed(3);
 
     let primary: React.ReactNode;
     if (funded === false)
@@ -372,15 +389,25 @@ export function Guards() {
       primary = (
         <button className="btn" disabled={!!work || capUnits <= 0n || guards === null} onClick={create}>
           {work === 'Guarding' && <span className="spin" />}
-          {`Guard ${amount(capUnits, 0)} DUSD at ${draft.trigger.toFixed(3)}`}
+          {`Guard ${over ? 'up to ' : ''}${amount(capUnits, 0)} DUSD at ${draft.trigger.toFixed(3)}`}
         </button>
       );
 
     state = (
       <>
         <div className="read">
-          <span className="sym">Your line</span>
-          <span className="big-num line">{draft.trigger.toFixed(3)}</span>
+          <span className="sym">
+            Your line
+            {gap && (
+              <span className="sym-gap">
+                <i>, </i>
+                {gap} DUSD now
+              </span>
+            )}
+          </span>
+          <label className="big-num line" htmlFor="gd-line">
+            {draft.trigger.toFixed(3)}
+          </label>
         </div>
         <p className="gd-sentence">
           Guard{' '}
@@ -395,7 +422,31 @@ export function Guards() {
             onChange={(e) => set({ cap: e.target.value })}
             style={{ width: `${Math.max(3, (draft.cap || (bal ? amount(bal.dusd, 0) : '0')).length) + 0.6}ch` }}
           />{' '}
-          DUSD. If it stays under <span className="gd-red">{draft.trigger.toFixed(3)}</span> for{' '}
+          DUSD. If it stays under{' '}
+          <input
+            id="gd-line"
+            className="gd-amt gd-red"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-label={`Your line, from ${LINE_MIN.toFixed(3)} to ${LINE_MAX.toFixed(3)}`}
+            value={lineShown}
+            onFocus={(e) => {
+              setLineText(draft.trigger.toFixed(3));
+              e.currentTarget.select();
+            }}
+            onChange={(e) => typeLine(e.target.value)}
+            onBlur={() => setLineText(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                stepLine(e.key === 'ArrowUp' ? 0.005 : -0.005);
+              }
+            }}
+            style={{ width: `calc(${Math.max(4, lineShown.length) - 0.5}ch + 8px)` }}
+          />{' '}
+          for{' '}
           <Choice value={draft.confirmSecs} options={[30, 120, 600]} show={wait} onPick={(v) => set({ confirmSecs: v })} label="How long" />,
           swap it into SAFE.
         </p>
@@ -410,6 +461,12 @@ export function Guards() {
           <button className="btn-text gd-more" onClick={() => setMore(true)}>
             Slippage, keeper tip, expiry
           </button>
+        )}
+        {badLine && <p className="say gd-warn">A line goes from {LINE_MIN.toFixed(3)} to {LINE_MAX.toFixed(3)}, like 0.975.</p>}
+        {over && (
+          <p className="say gd-warn">
+            You have {amount(bal!.dusd, 0)} DUSD. When it fires, it swaps what your wallet holds then, up to {amount(capUnits, 0)}.
+          </p>
         )}
         {median !== null && median < draft.trigger && (
           <p className="say gd-warn">
@@ -553,8 +610,8 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                       </>
                     ) : (
                       <>
-                        <b>{st === 'Cancelled' ? 'Cancelled' : st === 'Watching' || st === 'Armed' ? 'Expired' : st}</b> line{' '}
-                        {fromP14(g.trigger).toFixed(3)}
+                        <b>{st === 'Cancelled' ? 'Cancelled' : st === 'Watching' || st === 'Armed' ? 'Expired' : st}</b> {amount(g.cap, 0)} DUSD
+                        at {fromP14(g.trigger).toFixed(3)}
                       </>
                     )}
                   </span>
@@ -598,6 +655,14 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
   );
 }
 
+/** A line as someone types it: 0.975, .975 or 97.5 (cents). Null if it is not a number. */
+function readLine(v: string) {
+  const t = v.trim().replace(',', '.');
+  const n = Number(t);
+  if (t === '' || !Number.isFinite(n)) return null;
+  return Math.round((n >= 50 && n <= 100 ? n / 100 : n) * 1000) / 1000;
+}
+
 function describe(e: TwEvent, mine: boolean) {
   const d = e.data as Record<string, bigint | string>;
   const you = mine ? <em>yours</em> : null;
@@ -605,7 +670,7 @@ function describe(e: TwEvent, mine: boolean) {
     case 'guard_created':
       return (
         <>
-          <b>Drawn</b> at {fromP14(d.trigger as bigint).toFixed(3)} {you}
+          <b>Drawn</b> {d.cap !== undefined && `${amount(d.cap as bigint, 0)} DUSD `}at {fromP14(d.trigger as bigint).toFixed(3)} {you}
         </>
       );
     case 'guard_armed':

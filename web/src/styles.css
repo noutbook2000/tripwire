@@ -271,6 +271,8 @@ a.purse:hover { color: var(--ink); }
 .knob.Outlier b { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 .knob.Outlier span { color: var(--ink-2); }
 .knob.Stale b, .knob.Missing b { opacity: .4; }
+.knob.reset b { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--ghost); }
+.knob.reset span { color: var(--ink-2); }
 .knob.left { opacity: .45; }
 .knob.pending { transition: none; }
 .knob.pending b { background: transparent; color: var(--amber); box-shadow: inset 0 0 0 2px var(--amber); }
@@ -286,7 +288,13 @@ a.purse:hover { color: var(--ink); }
 .f-tag { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; font: 500 20px/1 var(--sans); font-variant-numeric: tabular-nums; }
 .f-tag em, .f-wire .wire-tag.f-tag em { margin: 0; font: 400 14px/1 var(--sans); color: var(--ink-2); font-style: normal; }
 .f-wire.can { z-index: 4; touch-action: none; }
-.f-wire.can::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 24px; transform: translateY(-50%); pointer-events: auto; cursor: ns-resize; }
+.f-wire.can::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 48px; transform: translateY(-50%); pointer-events: auto; cursor: ns-resize; }
+.f-wire.held { transition: none; }
+/* anywhere in the room: a click (or a tap) puts your line there, a drag carries it */
+.f-catch { position: absolute; inset: 0; z-index: 1; cursor: ns-resize; touch-action: pan-y; }
+.f-ghost { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed rgba(255, 59, 31, .7); z-index: 2; pointer-events: none; }
+.f-ghost span { position: absolute; right: 0; top: 10px; font: 500 16px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--wire-hi); opacity: .75; }
+.track:not(.can) { pointer-events: none; }
 .f-wire.can .wire-tag { pointer-events: auto; cursor: ns-resize; }
 
 /* ───────── your guards ───────── */
@@ -310,6 +318,10 @@ a.purse:hover { color: var(--ink); }
 .gd-amt::-webkit-inner-spin-button, .gd-amt::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .gd-amt:focus { outline: none; border-bottom-color: var(--wire); }
 .gd-amt::placeholder { color: var(--ink); }
+.gd-amt.gd-red { color: var(--wire); border-bottom-color: rgba(255, 59, 31, .35); }
+.gd-amt.gd-red:focus { border-bottom-color: var(--wire); }
+label.big-num { cursor: text; }
+.sym-gap i { font-style: normal; }
 .choice { display: inline-flex; gap: .55em; }
 .choice .pick { font: inherit; line-height: 1.15; }
 .gd-more { margin-top: 14px; align-self: flex-start; font-size: 16px; }
@@ -411,6 +423,8 @@ a.purse:hover { color: var(--ink); }
   .lab .acts { order: 5; padding-top: 10px; padding-bottom: 22px; gap: 10px 22px; }
   .gd .lab { height: auto; min-height: 100svh; }
   .gd .inst { flex: none; height: 40svh; min-height: 260px; }
+  .sym-gap { display: block; margin-top: 6px; }
+  .sym-gap i { display: none; }
   .gd .lab-state > p, .gd .lab-state > .gd-more, .gd .lab-state > .gd-h1 { padding-left: var(--pad); padding-right: var(--pad); order: 3; }
   .gd .lab-state > .gd-after { order: 6; padding-bottom: 8px; }
   .gd .lab-state > .gd-wallet { display: block; order: 7; padding-bottom: 28px; }

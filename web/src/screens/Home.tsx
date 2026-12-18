@@ -146,7 +146,7 @@ function Hero({ board }: { board: Board | null }) {
         </h1>
         <div className="home-acts">
           <a className="btn" href="#/try">
-            Break a peg <span>→</span>
+            Try the demo <span>→</span>
           </a>
           <a className="btn-text" href="#/guards">
             Guard your own coins
@@ -216,7 +216,10 @@ function How() {
     const span = r.height - window.innerHeight;
     setP(Math.round((span > 0 ? clamp01(-r.top / span) : 1) * 1000) / 1000);
   });
-  const t = Math.round(clamp01((p - 0.06) / 0.8) * 1000) / 10;
+  // each of the three steps gets a third of the scroll, however long it lasts on the chart
+  const q = clamp01((p - 0.06) / 0.8) * 3;
+  const tq = q < 1 ? q * ARM_T : q < 2 ? ARM_T + (q - 1) * (FIRE_T - ARM_T) : FIRE_T + (q - 2) * (100 - FIRE_T);
+  const t = Math.round(tq * 10) / 10;
   const step = t < ARM_T ? 0 : t < FIRE_T ? 1 : 2;
   const price = priceAt(t);
   // close up on the peg while it holds, then pull back to show the fall it skipped

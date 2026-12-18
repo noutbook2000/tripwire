@@ -2,7 +2,7 @@
 // the price Tripwire trusts as a line of its own, its last minutes as a chart, and your line
 // as the red wire.
 
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { fromP14 } from '../lib/format';
 import type { Health } from '../lib/tripwire';
 import { Wire } from './Wire';
@@ -97,41 +97,109 @@ export function PriceMark({ market, line, name }: { market: Health | null; line:
   );
 }
 
-/** Your line. With `onLine` it can be dragged (or moved with the arrow keys) inside the room `box`. */
+/**
+ * Your line. With `onLine` it moves: drag it (it takes hold anywhere near the wire), click or tap
+ * anywhere in the room `box` to put it there, or use the arrow keys.
+ */
 export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: number; label: string; onLine?: (v: number) => void }) {
   const { line, onLine } = props;
   const can = !!onLine;
+  const [held, setHeld] = useState(false);
+  const [ghost, setGhost] = useState<number | null>(null);
+  const grip = useRef(0); // how far from the wire the pointer took hold, so the wire doesn't jump to it
+  const tap = useRef<{ id: number; y: number } | null>(null);
+  const room = () => props.box.current!.getBoundingClientRect();
   const at = (clientY: number) => {
-    const r = props.box.current!.getBoundingClientRect();
+    const r = room();
     return snap(HI - ((clientY - r.top) / r.height) * (HI - LO), LINE_MIN, LINE_MAX);
   };
+  const wireY = () => {
+    const r = room();
+    return r.top + fy(line) * r.height;
+  };
+  const hold = (e: React.PointerEvent, from: number) => {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    grip.current = from;
+    setHeld(true);
+    setGhost(null);
+  };
+  const follow = (e: React.PointerEvent) => {
+    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) onLine!(at(e.clientY - grip.current));
+  };
+  const letGo = () => setHeld(false);
+  // a ghost line shows where a click would put it, unless that is where it already is
+  const showGhost = ghost !== null && Math.abs(fy(ghost) - fy(line)) * (props.box.current?.clientHeight ?? 0) > 28;
+
   return (
-    <div
-      className={`f-wire${can ? ' can' : ''}`}
-      style={{ top: `${fy(line) * 100}%` }}
-      onPointerDown={(e) => can && (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)}
-      onPointerMove={(e) => can && (e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId) && onLine!(at(e.clientY))}
-      role={can ? 'slider' : undefined}
-      aria-label={can ? 'Your line' : undefined}
-      aria-valuemin={can ? LINE_MIN : undefined}
-      aria-valuemax={can ? LINE_MAX : undefined}
-      aria-valuenow={line}
-      tabIndex={can ? 0 : -1}
-      onKeyDown={(e) => {
-        if (!can) return;
-        if (e.key === 'ArrowUp') onLine!(snap(line + 0.005, LINE_MIN, LINE_MAX));
-        else if (e.key === 'ArrowDown') onLine!(snap(line - 0.005, LINE_MIN, LINE_MAX));
-        else return;
-        e.preventDefault();
-      }}
-    >
-      <Wire room={64} pulse={line} />
-      <span className="wire-tag f-tag">
-        {line.toFixed(3)}
-        <em>{props.label}</em>
-      </span>
-    </div>
+    <>
+      {can && (
+        <div
+          className="f-catch"
+          aria-hidden="true"
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse') {
+              if (e.button !== 0) return;
+              onLine!(at(e.clientY));
+              hold(e, 0);
+            } else tap.current = { id: e.pointerId, y: e.clientY }; // a finger may be scrolling the page
+          }}
+          onPointerMove={(e) => {
+            if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) follow(e);
+            else if (e.pointerType === 'mouse') setGhost(at(e.clientY));
+          }}
+          onPointerUp={(e) => {
+            const t = tap.current;
+            tap.current = null;
+            if (t && t.id === e.pointerId && Math.abs(e.clientY - t.y) < 10) onLine!(at(e.clientY));
+            letGo();
+          }}
+          onPointerCancel={() => {
+            tap.current = null;
+            letGo();
+          }}
+          onPointerLeave={() => setGhost(null)}
+        />
+      )}
+      {can && showGhost && (
+        <div className="f-ghost" style={{ top: `${fy(ghost!) * 100}%` }} aria-hidden="true">
+          <span>{ghost!.toFixed(3)}</span>
+        </div>
+      )}
+      <div
+        className={`f-wire${can ? ' can' : ''}${held ? ' held' : ''}`}
+        style={{ top: `${fy(line) * 100}%` }}
+        onPointerDown={(e) => can && (e.pointerType !== 'mouse' || e.button === 0) && hold(e, e.clientY - wireY())}
+        onPointerMove={(e) => can && follow(e)}
+        onPointerUp={letGo}
+        onPointerCancel={letGo}
+        role={can ? 'slider' : undefined}
+        aria-label={can ? 'Your line' : undefined}
+        aria-valuemin={can ? LINE_MIN : undefined}
+        aria-valuemax={can ? LINE_MAX : undefined}
+        aria-valuenow={line}
+        tabIndex={can ? 0 : -1}
+        onKeyDown={(e) => {
+          if (!can) return;
+          if (e.key === 'ArrowUp') onLine!(snap(line + 0.005, LINE_MIN, LINE_MAX));
+          else if (e.key === 'ArrowDown') onLine!(snap(line - 0.005, LINE_MIN, LINE_MAX));
+          else return;
+          e.preventDefault();
+        }}
+      >
+        <Wire room={64} pulse={line} />
+        <span className="wire-tag f-tag">
+          {line.toFixed(3)}
+          <em>{props.label}</em>
+        </span>
+      </div>
+    </>
   );
+}
+
+/** How far a line sits under the price now, in words, or null when it is not under it. */
+export function under(line: number, price: number | null) {
+  if (price === null || price <= line) return null;
+  return `${((1 - line / price) * 100).toFixed(1)}% under`;
 }
 
 // ───────── the chart: the price Tripwire trusts, over the last minutes ─────────

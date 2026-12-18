@@ -432,6 +432,7 @@ export function Try() {
         pending={pending}
         setPending={setPending}
         canDrag={canDrag}
+        fresh={phase === 'start' || phase === 'ready'}
         trace={trace}
         now={now}
       />
@@ -453,6 +454,8 @@ function Instrument(props: {
   pending: (number | null)[];
   setPending: (f: (p: (number | null)[]) => (number | null)[]) => void;
   canDrag: boolean;
+  /** Before you guard: whatever the last visitor left on the feeds goes back to 1.000 when you start. */
+  fresh: boolean;
   trace: Trace;
   now: number;
 }) {
@@ -491,6 +494,7 @@ function Instrument(props: {
             const p = cur[i];
             const q = pending[i];
             const st = statusOf(i);
+            const left = props.fresh && q === null && p !== null && Math.abs(p - 1) >= 0.0005;
             const start = (e: React.PointerEvent) => {
               if (!props.canDrag) return;
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -524,13 +528,13 @@ function Instrument(props: {
                 <span className="t-name">Feed {n}</span>
                 {p !== null && (
                   <div
-                    className={`knob ${st}${p < line && st === 'Used' ? ' below' : ''}${q !== null ? ' left' : ''}`}
+                    className={`knob ${left ? 'reset' : st}${p < line && st === 'Used' && !left ? ' below' : ''}${q !== null ? ' left' : ''}`}
                     style={{ top: `${fy(Math.max(p, LO + 0.008)) * 100}%` }}
                   >
                     <b>{n}</b>
                     <span>
                       {p.toFixed(3)}
-                      {q !== null ? <em>on chain</em> : st === 'Outlier' && <em>ignored</em>}
+                      {q !== null ? <em>on chain</em> : left ? <em>back to 1.000 when you start</em> : st === 'Outlier' && <em>ignored</em>}
                     </span>
                   </div>
                 )}
