@@ -163,7 +163,7 @@ function Hang({ c, i }: { c: CoinReading; i: number }) {
       <div className={`hang${p === null ? ' loading' : ''}`} style={{ top: `${yf(p ?? 1) * 100}%` }} tabIndex={0}>
         <span className="sym">{c.coin.sym}</span>
         <Odo text={p === null ? '1.0000' : p.toFixed(4)} delay={i * 90} />
-        {used.length > 0 && <span className="src">{used.map((s) => `${s.label} ${s.price!.toFixed(4)}`).join('  ·  ')}</span>}
+        {used.length > 0 && <span className="src">{used.map((s) => `${s.label} ${s.price!.toFixed(4)}`).join('\n')}</span>}
       </div>
     </div>
   );
