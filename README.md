@@ -74,7 +74,8 @@ with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
   the rest decides. Hover a price to see its sources.
 - **Testnet lab** (`#/try`): one screen, one button. *Start* makes a throwaway test wallet, takes
   1,000 DUSD from the faucet and guards it at your line (drag the red line to move it).
-  *Crash the price* drops two of the three open feeds; the page runs the keeper, so you watch the
+  *Crash the price* drops two of the three open feeds; the page acts as a keeper while it is open
+  (the [keeper](#the-keeper) runs anyway), so you watch the
   guard arm, wait out its 30-second window and fire through the real Soroswap pool. *Fake a crash*
   moves only one feed, which the median ignores. *Run it again* swaps the SAFE back to DUSD
   through the same pool and starts over. You can also drag any feed yourself.
@@ -88,6 +89,33 @@ npm run build      # static site in web/dist
 
 Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`. The hosted copy is built by
 Vercel from the repository root (`vercel.json`) on every push to `main`.
+
+## The keeper
+
+A guard only moves when someone calls `poke`. Anyone may, and the contract pays them the tip set
+in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
+
+- it lists every live guard, checks the price once per oracle set, simulates `poke` for the guards
+  below their line and sends a transaction only when it changes something (armed, fired, disarmed);
+- it holds no key: the first time it has something to send it makes a fresh testnet account and
+  has Friendbot fund it (or it signs with `KEEPER_SECRET` if you set one);
+- [GitHub Actions](.github/workflows/keeper.yml) runs it around the clock: a new run every five
+  minutes, each watching for four and a half, so guards fire with the site closed.
+
+```bash
+cd keeper
+npm ci
+node keeper.mjs            # one pass over all guards
+node keeper.mjs --for 270  # keep watching for 270 seconds
+```
+
+A recorded run with no page open (Dec 18, 2026): feeds A and B set to $0.93, then the keeper
+armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
+[5611dc3f…](https://stellar.expert/explorer/testnet/tx/5611dc3faa397db2e1153ea70abb8b4204cce487d7a05369b4d02543dfec4ada)) and fired both
+after their 30-second window ([04653289…](https://stellar.expert/explorer/testnet/tx/046532896f4afcc2077cf891312bcc92ea6d836f3dd0113ffc4e6b5c9b3d69a7),
+[40696db2…](https://stellar.expert/explorer/testnet/tx/40696db24c45bccff180e15d5aead19c928562c7b82fd5c3bea4673cf13a0de5)). Guard #3 was
+left armed, because its owner had no DUSD left to move; when the feeds came back to $1.00 the
+keeper disarmed it ([37ecda60…](https://stellar.expert/explorer/testnet/tx/37ecda605607b0eb2d23f54cfdc9b70ba193aee8015d5e417530fe8cf72d0910)).
 
 ## How to run the contracts
 
@@ -117,6 +145,7 @@ contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, e2e-testnet.sh
 deployments/            testnet addresses
 web/                    monitor and testnet lab (React, Vite, stellar-sdk)
+keeper/                 pokes every live guard; run by .github/workflows/keeper.yml
 ```
 
 ## License

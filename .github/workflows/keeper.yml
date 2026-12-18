@@ -1,0 +1,33 @@
+# Runs the keeper around the clock on testnet, so guards fire even when nobody has the site open.
+# Each run watches for about four and a half minutes; a new run starts every five.
+# No secrets: the keeper funds a fresh testnet account from Friendbot when it needs one.
+name: keeper
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: keeper
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  poke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: keeper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: node keeper.mjs --for 270

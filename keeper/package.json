@@ -1,0 +1,16 @@
+{
+  "name": "tripwire-keeper",
+  "private": true,
+  "type": "module",
+  "description": "Pokes every live Tripwire guard on Stellar testnet.",
+  "scripts": {
+    "once": "node keeper.mjs",
+    "watch": "node keeper.mjs --for 270"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  }
+}

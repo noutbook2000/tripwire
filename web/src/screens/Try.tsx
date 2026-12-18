@@ -119,13 +119,14 @@ export function Try() {
 
   // ───────── sending ─────────
   /** One account, one sequence number: every transaction waits for the one before it. */
+  /** Queues a transaction (one at a time per wallet). A null label runs it in the background, without a word. */
   const send = useCallback((label: string | null, fn: () => Promise<Sent>, ctx: 'tripwire' | 'faucet' | 'feed' = 'tripwire') => {
     const p = queue.current.then(async () => {
       if (label) setWork(label);
       try {
         return await fn();
       } catch (e) {
-        setToast({ msg: explain(e, ctx), kind: 'err' });
+        if (label !== null) setToast({ msg: explain(e, ctx), kind: 'err' });
         throw e;
       }
     });
@@ -154,8 +155,9 @@ export function Try() {
     simulatePoke(wallet.address, id)
       .then(async (r) => {
         if (r === 'Armed' || r === 'Disarmed' || r === 'Fired') {
-          // the keeper works in the background: it never takes over the button
-          await send(null, () => poke(wallet, id));
+          // The page keeps the guard too, in the background. The keeper on GitHub may get there
+          // first; then this poke fails harmlessly and the refresh shows what happened.
+          await send(null, () => poke(wallet, id)).catch(() => {});
           await refresh();
         }
       })
