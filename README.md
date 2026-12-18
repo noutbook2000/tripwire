@@ -15,6 +15,34 @@ break. When USDC fell to about $0.88 in March 2023, most holders found out hours
 is for treasuries, payment companies with float, DAOs and anyone else who holds several
 stablecoins and can't watch them around the clock.
 
+## Check it in two minutes
+
+Nothing to install and no wallet of your own.
+
+1. **Open [the site](https://tripwire-phi-three.vercel.app).** The prices are live from Stellar
+   **mainnet**: the page simulates calls to the RedStone and Reflector oracle contracts and applies
+   Tripwire's own rule (drop stale, missing and outlying feeds, take the median). Hover a price
+   to see the feeds behind it.
+2. **Click *Break a peg*, then *Start*** (about 20 seconds). The page makes a throwaway testnet
+   account, takes 1,000 DUSD from the faucet and creates a guard at $0.970.
+3. **Click *Fake a crash*** (optional). One of the three feeds now says $0.40. The median ignores
+   it and nothing fires. *Calm it* puts it back.
+4. **Click *Crash the price*** (under a minute). Two feeds drop to $0.93: the guard arms, waits
+   out its 30-second window and fires through the real Soroswap pool. *See it on chain* opens
+   the swap on stellar.expert.
+
+Each promise on the site, and where to check it:
+
+| Claim | Check |
+| --- | --- |
+| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ea6ed83d…](https://stellar.expert/explorer/testnet/tx/ea6ed83d7669469c5906901f2b3551db6864827e998ecdbbfd0b3f292f88f7e7)); coins move inside the firing transaction ([99b11f6a…](https://stellar.expert/explorer/testnet/tx/99b11f6a31b43ebd634f627ce9fd08d941b4a76fd5e393e6ecd865f1c088d2ac)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`. |
+| One lying oracle can't set it off | *Fake a crash* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
+| A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
+| Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) pokes every live guard around the clock in public; see [The keeper](#the-keeper). |
+
+All 31 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
+
 ## How it works
 
 1. **Create a guard** (one signature): pick the coin to protect, the coin to flee into, a

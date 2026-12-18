@@ -69,8 +69,12 @@ export function Try() {
   }, [guards, lastFired]);
 
   // ───────── reading the chain ─────────
+  // Reads always use the wallet of the latest render, even when called from an older closure
+  // (Start makes the wallet and then refreshes in the same click).
+  const walletRef = useRef(wallet);
+  walletRef.current = wallet;
   const refresh = useCallback(async () => {
-    const w = wallet?.address;
+    const w = walletRef.current?.address;
     const [b, gs, m, df, sf] = await Promise.all([
       w ? balances(w) : Promise.resolve(null),
       w ? guardsOf(w).catch(() => null) : Promise.resolve(null),
@@ -78,18 +82,19 @@ export function Try() {
       feedPrices(DUSD),
       feedPrices(SAFE),
     ]);
+    if (walletRef.current?.address !== w) return; // the wallet changed while we read: drop it
     setBal(b);
     if (gs || !w) setGuards(gs);
     setMarket(m);
     setDusdFeeds(df);
     setSafeFeeds(sf);
-  }, [wallet]);
+  }, []);
 
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 5000);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [refresh, wallet]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(nowSec()), 1000);
