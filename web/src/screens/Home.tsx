@@ -160,7 +160,13 @@ function Hang({ c, i }: { c: CoinReading; i: number }) {
   const used = c.sources.filter((s) => s.status === 'used' && s.price !== null);
   return (
     <div className="col" style={{ ['--i' as string]: i }}>
-      <div className={`hang${p === null ? ' loading' : ''}`} style={{ top: `${yf(p ?? 1) * 100}%` }} tabIndex={0}>
+      <div
+        className={`hang${p === null ? ' loading' : ''}`}
+        style={{ top: `${yf(p ?? 1) * 100}%`, ['--d' as string]: Math.max(0, yf(LINE) - yf(p ?? 1)) }}
+        tabIndex={0}
+      >
+        {/* how far this dollar is above the line */}
+        <i className="thread" aria-hidden="true" />
         <span className="sym">{c.coin.sym}</span>
         <Odo text={p === null ? '1.0000' : p.toFixed(4)} delay={i * 90} />
         {used.length > 0 && <span className="src">{used.map((s) => `${s.label} ${s.price!.toFixed(4)}`).join('\n')}</span>}
@@ -236,13 +242,16 @@ function How() {
         </div>
         <figure className="how-fig wrap">
           <div className="plot">
+            {/* the same wire as on top of the page, edge to edge; it snaps when the guard fires */}
+            <div className="h-wire" style={{ top: pct(LINE), clipPath: `inset(-60px ${(1 - clamp01(p / 0.07)) * 100}% -60px 0)` }}>
+              <Wire room={110} pulse={step === 2 ? 'fired' : undefined} strength={9} />
+            </div>
             <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="A price falls through the line. The guard waits, then swaps out before the fall continues.">
               <defs>
                 <clipPath id="how-clip">
                   <rect x={-10} y={-40} width={x(t) + 10} height={H + 80} />
                 </clipPath>
               </defs>
-              <line className="h-line" x1={0} x2={W * clamp01(p / 0.07)} y1={y(LINE)} y2={y(LINE)} />
               {t > ARM_T && <line className="h-wait" x1={x(ARM_T)} x2={x(Math.min(t, FIRE_T))} y1={y(LINE)} y2={y(LINE)} />}
               <g clipPath="url(#how-clip)">
                 <path className="h-path" d={d(PATH)} />
@@ -278,9 +287,56 @@ const TRUST: Bit[][] = [
   [{ text: 'Nobody can change your rules.' }, { text: 'Not even us.', kind: 'us' }],
 ];
 
+/** A line drawn in the block's own coordinates, starting at the left edge of the window. */
+type Trace = { left: number; w: number; h: number; d: string; dots: { x: number; y: number }[]; key: string };
+
+// how far each swing of the lie detector goes, as a share of its widest
+const SWING = [0.35, 0.9, 0.5, 1, 0.25, 0.8, 0.45, 0.95, 0.3, 0.7, 1, 0.55];
+
+function traceFor(b: number, block: HTMLElement): Trace | null {
+  const words = block.querySelectorAll<HTMLElement>(b === 0 ? '.k-fire .w' : b === 1 ? '.k-liar .w' : '.k-us .w');
+  if (!words.length) return null;
+  const r = block.getBoundingClientRect();
+  const first = words[0].getBoundingClientRect();
+  const last = words[words.length - 1].getBoundingClientRect();
+  const fs = parseFloat(getComputedStyle(words[0]).fontSize);
+  const top = (v: number) => v - r.top;
+  let d: string;
+  let dots: { x: number; y: number }[];
+  if (b === 1) {
+    // a lie detector: flat, then wilder and wilder until it reaches the line with the liar on it
+    const lead = block.querySelector<HTMLElement>('.w')!.getBoundingClientRect();
+    const y = top((first.top + first.bottom) / 2) + fs * 0.06;
+    const end = lead.left - fs * 0.3;
+    const x0 = end * 0.4;
+    const n = Math.max(8, Math.min(30, Math.round((end - x0) / (fs * 0.3))));
+    const step = (end - fs * 0.35 - x0) / n;
+    const pts = Array.from({ length: n }, (_, i) => {
+      const k = (i + 1) / n;
+      const a = fs * 0.46 * (0.12 + 0.88 * k ** 1.5) * SWING[i % SWING.length] * (i % 2 ? 1 : -1);
+      return `L${(x0 + step * (i + 1)).toFixed(1)} ${(y + a).toFixed(1)}`;
+    });
+    d = `M0 ${y.toFixed(1)} H${x0.toFixed(1)} ${pts.join(' ')} L${(end - fs * 0.2).toFixed(1)} ${y.toFixed(1)} H${end.toFixed(1)}`;
+    dots = [{ x: end, y }];
+  } else {
+    // a line run in from the edge, under the last words
+    const y = top(last.bottom) - fs * (b === 0 ? 0.16 : 0.12);
+    const end = last.right - fs * 0.26;
+    d = `M0 ${y.toFixed(1)} H${end.toFixed(1)}`;
+    dots = b === 2 ? [{ x: first.left - fs * 0.08, y }, { x: end, y }] : [{ x: end, y }];
+  }
+  const w = Math.max(...dots.map((p) => p.x)) + 24;
+  return { left: -r.left, w, h: r.height + 40, d, dots, key: d };
+}
+
 function Trust() {
   const blocks = useRef<(HTMLParagraphElement | null)[]>([]);
   const [fill, setFill] = useState([0, 0, 0]);
+  const [traces, setTraces] = useState<(Trace | null)[]>([null, null, null]);
+  const measure = () => {
+    const next = blocks.current.map((el, b) => (el ? traceFor(b, el) : null));
+    setTraces((t) => (t.every((v, i) => v?.key === next[i]?.key && v?.left === next[i]?.left) ? t : next));
+  };
   useScrollFrame(() => {
     const vh = window.innerHeight;
     const next = blocks.current.map((el) => {
@@ -289,7 +345,14 @@ function Trust() {
       return Math.round(clamp01((vh * 0.92 - r.top) / (vh * 0.5)) * 100) / 100;
     });
     setFill((f) => (f.every((v, i) => v === next[i]) ? f : next));
+    measure();
   });
+  // each line arrives with its words: the lie detector before "lying", the others under the last word
+  const drawn = (b: number) => clamp01(fill[b] / (b === 1 ? 0.3 : 0.92));
+  useEffect(() => {
+    document.fonts?.ready.then(measure);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <section className="trust wrap">
       {TRUST.map((bits, b) => {
@@ -298,6 +361,19 @@ function Trust() {
         let n = 0;
         return (
           <p key={b} ref={(el) => void (blocks.current[b] = el)} className={`t t${b + 1}${fill[b] >= 1 ? ' done' : ''}`}>
+            {traces[b] && (
+              <svg
+                className={`t-trace k${b + 1}${drawn(b) >= 1 ? ' end' : ''}`}
+                style={{ left: traces[b]!.left, width: traces[b]!.w, height: traces[b]!.h }}
+                viewBox={`0 0 ${traces[b]!.w} ${traces[b]!.h}`}
+                aria-hidden="true"
+              >
+                <path d={traces[b]!.d} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - drawn(b)} />
+                {traces[b]!.dots.map((p, i) => (
+                  <circle key={i} cx={p.x} cy={p.y} r={b === 2 ? 6 : 5} />
+                ))}
+              </svg>
+            )}
             {bits.map((bit, k) => (
               <span key={k} className={bit.kind ? `k-${bit.kind}` : undefined}>
                 {bit.text.split(' ').map((w, j) => {

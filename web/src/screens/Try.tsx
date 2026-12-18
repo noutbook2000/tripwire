@@ -228,6 +228,10 @@ export function Try() {
   const fireAt = live ? Number(live.armed_at) + Number(live.confirm_secs) : 0;
   const left = Math.max(0, fireAt - now);
   const outlier = market?.readings.some((r) => tag<string>(r.status) === 'Outlier');
+  const liars = FEED_NAMES.flatMap((n, i) => {
+    const r = market?.readings.find((x) => x.oracle === TESTNET.feeds[i]);
+    return r && tag<string>(r.status) === 'Outlier' ? [{ n, p: fromP14(r.price) }] : [];
+  });
 
   let phase: Phase;
   if (!wallet || guards === null) phase = 'start';
@@ -249,9 +253,12 @@ export function Try() {
     guarded: {
       word: 'Guarded',
       tone: '',
-      text: outlier
-        ? 'Feed C is lying. It’s ignored: one feed can’t move the price.'
-        : `${amount(live?.cap ?? 0n, 0)} DUSD guarded at ${trigger.toFixed(3)}. Now crash the price.`,
+      text:
+        liars.length === 1
+          ? `Feed ${liars[0].n} says ${liars[0].p.toFixed(3)}, far from the other two. It’s ignored: one feed can’t move the price.`
+          : liars.length > 1
+            ? `Feeds ${liars.map((l) => l.n).join(' and ')} are ignored: they’re too far from the rest.`
+            : `${amount(live?.cap ?? 0n, 0)} DUSD guarded at ${trigger.toFixed(3)}. Now crash the price.`,
     },
     below: { word: 'Below', tone: 'amber', text: 'Two feeds agree it’s under the line. Arming.' },
     unsure: { word: 'Unsure', tone: '', text: 'The feeds disagree, so there’s no price to trust. It holds still.' },
@@ -271,7 +278,17 @@ export function Try() {
       text: 'Swapped into SAFE through Soroswap, at a fair price.',
     },
   };
-  const c = copy[phase];
+  const moved = FEED_NAMES.filter((_, i) => pending[i] !== null);
+  const c =
+    moved.length && !work
+      ? {
+          ...copy[phase],
+          text:
+            moved.length === 1
+              ? `You moved feed ${moved[0]} to ${pending[FEED_NAMES.indexOf(moved[0])]!.toFixed(3)}. It counts once you send it.`
+              : `You moved feeds ${moved.join(' and ')}. They count once you send them.`,
+        }
+      : copy[phase];
 
   let primary: { label: string; onClick?: () => void; off?: boolean };
   let secondary: { label: string; onClick: () => void } | null = null;
@@ -338,7 +355,7 @@ export function Try() {
         {phase === 'start' && <h1 className="word">Break a peg</h1>}
         <p className="say">
           {c.text}
-          {phase === 'out' && hash && (
+          {phase === 'out' && hash && !moved.length && (
             <>
               {' '}
               <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
@@ -429,8 +446,16 @@ function Instrument(props: {
     <section className="inst" aria-label="DUSD price feeds">
       <div className="faders" ref={box}>
         <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
-          <span>1.00</span>
+          <span>$1</span>
         </div>
+        {market?.ok && (
+          <div className={`f-price${fromP14(market.price) < line ? ' below' : ''}`} style={{ top: `${fy(fromP14(market.price)) * 100}%` }}>
+            <span className="f-tag">
+              {fromP14(market.price).toFixed(3)}
+              <em>middle of 3 feeds</em>
+            </span>
+          </div>
+        )}
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {
             const p = cur[i];
@@ -466,19 +491,26 @@ function Instrument(props: {
                 onKeyDown={key}
               >
                 <i className="t-rail" />
+                <span className="t-name">Feed {n}</span>
                 {p !== null && (
                   <div
                     className={`knob ${st}${p < line && st === 'Used' ? ' below' : ''}${q !== null ? ' left' : ''}`}
                     style={{ top: `${fy(Math.max(p, LO + 0.008)) * 100}%` }}
                   >
                     <b>{n}</b>
-                    <span>{st === 'Outlier' ? `${p.toFixed(2)} ignored` : p.toFixed(3)}</span>
+                    <span>
+                      {q !== null ? `on chain ${p.toFixed(3)}` : p.toFixed(3)}
+                      {st === 'Outlier' && q === null && <em>ignored</em>}
+                    </span>
                   </div>
                 )}
                 {q !== null && (
                   <div className={`knob pending${q < line ? ' below' : ''}`} style={{ top: `${fy(q) * 100}%` }}>
                     <b>{n}</b>
-                    <span>{q.toFixed(3)}</span>
+                    <span>
+                      {q.toFixed(3)}
+                      <em>not sent</em>
+                    </span>
                   </div>
                 )}
               </div>
@@ -501,9 +533,9 @@ function Instrument(props: {
           }}
         >
           <Wire room={64} pulse={line} />
-          <span className="wire-tag">
+          <span className="wire-tag f-tag">
             {line.toFixed(3)}
-            {lineDrag && <em> drag me</em>}
+            <em>{lineDrag ? 'your line · drag' : 'your line'}</em>
           </span>
         </div>
       </div>

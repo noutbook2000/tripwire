@@ -12,6 +12,8 @@ type Props = {
   className?: string;
   /** Changes to this value pluck the wire (e.g. a new price). */
   pulse?: unknown;
+  /** How hard a pulse plucks. */
+  strength?: number;
 };
 
 /**
@@ -19,7 +21,7 @@ type Props = {
  * The pointer can grab it, scrolling plucks it, and it rings down by itself.
  * It only animates while it has energy, so a still wire costs nothing.
  */
-export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, className = '', pulse }: Props) {
+export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, className = '', pulse, strength = 3 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const line = useRef<SVGPathElement>(null);
   const glow = useRef<SVGPathElement>(null);
@@ -142,7 +144,8 @@ export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, cla
   }, [room, scrollPluck, pluckOnMount]);
 
   useEffect(() => {
-    if (pulse !== undefined) api.current?.pluck(0.5 + (Math.random() - 0.5) * 0.4, 3);
+    if (pulse !== undefined) api.current?.pluck(0.5 + (Math.random() - 0.5) * 0.4, strength);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pulse]);
 
   return (
