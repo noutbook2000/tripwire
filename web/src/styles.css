@@ -182,8 +182,10 @@ h1, h2, h3, p { margin: 0; }
 .end-stage { position: relative; --cut: 56%; }
 .end-go { position: relative; display: block; font: 400 clamp(72px, 13.5vw, 250px)/.9 var(--serif); letter-spacing: -.03em; }
 .eg { display: block; white-space: nowrap; transition: transform .9s cubic-bezier(.3, 1.5, .5, 1), color .3s; }
-.eg.top { clip-path: inset(0 0 calc(100% - var(--cut)) 0); }
-.eg.bot { position: absolute; inset: 0 var(--pad); padding: 0; clip-path: inset(var(--cut) 0 0 0); }
+/* the halves meet at the cut; everywhere else the clip reaches past the box, so tall letters and
+   the tails of p and g are never trimmed */
+.eg.top { clip-path: inset(-.4em -.2em calc(100% - var(--cut)) -.2em); }
+.eg.bot { position: absolute; inset: 0 var(--pad); padding: 0; clip-path: inset(var(--cut) -.2em -.5em -.2em); }
 .end.in .eg.bot { transform: translate(.04em, .1em) rotate(.8deg); transition-delay: .25s; }
 .end-go:hover .eg { color: var(--wire); }
 .end-go:hover .eg.bot { transform: translate(.07em, .2em) rotate(1.6deg); transition-delay: 0s; }
