@@ -25,6 +25,7 @@ import {
   type Preview,
   type TwEvent,
 } from '../lib/tripwire';
+import type { Sent } from '../lib/soroban';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
 import { AppBar, Toast } from '../components/Chrome';
 import { LineWire, Peg, PriceMark, PriceTrace, useTrace } from '../components/Room';
@@ -38,6 +39,16 @@ const ONE = 100_000_000_000_000n;
 const LEDGER_SECS = 5;
 const nowSec = () => Math.floor(Date.now() / 1000);
 const wait = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
+
+/** What a poke from this page did, in words. */
+const POKED: Record<string, string> = {
+  Healthy: 'Checked: DUSD is above your line, nothing to do.',
+  Unsure: 'Checked: the DUSD feeds don’t agree, so nothing moved.',
+  Armed: 'Armed: the wait has started.',
+  Waiting: 'Still under your line; the wait isn’t over yet.',
+  Disarmed: 'DUSD is back above your line: stood down.',
+  Fired: 'Fired: swapped into SAFE.',
+};
 
 const isOpen = (g: Guard) => ['Watching', 'Armed'].includes(tag<GuardState>(g.state));
 /** Live = still watching and not past its expiry ledger (the contract treats an expired guard as done). */
@@ -57,7 +68,7 @@ export function Guards() {
   const [draft, setDraft] = useState(DRAFT);
   const [more, setMore] = useState(false);
   const [work, setWork] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err'; tx?: string } | null>(null);
   const [noFreighter, setNoFreighter] = useState(false);
   const [now, setNow] = useState(nowSec);
   const [fires, setFires] = useState(0);
@@ -138,18 +149,26 @@ export function Guards() {
     const out = f && fired(f);
     if (out) {
       setFires((n) => n + 1);
-      setToast({ msg: `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD → ${amount(out.amount_out)} SAFE.`, kind: 'ok' });
+      const msg = `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD → ${amount(out.amount_out)} SAFE.`;
+      // keep the link when it was this page's own poke that fired it
+      setToast((t) => ({ msg, kind: 'ok', tx: t?.kind === 'ok' ? t.tx : undefined }));
     }
     watching.current = guard?.id ?? null;
   }, [guards, guard]);
 
   // ───────── doing things ─────────
-  const run = async (label: string, fn: () => Promise<unknown>, ctx: 'tripwire' | 'faucet' | 'feed' = 'tripwire', ok?: string) => {
+  const run = async <T,>(
+    label: string,
+    fn: () => Promise<T>,
+    ctx: 'tripwire' | 'faucet' | 'feed' = 'tripwire',
+    ok?: string | ((r: T) => string),
+  ) => {
     if (work) return;
     setWork(label);
     try {
-      await fn();
-      if (ok) setToast({ msg: ok, kind: 'ok' });
+      const r = await fn();
+      const tx = (r as Partial<Sent> | undefined)?.hash;
+      if (ok) setToast({ msg: typeof ok === 'function' ? ok(r) : ok, kind: 'ok', tx });
     } catch (e) {
       // a missing Freighter is explained right under the button, with a link to get it
       if (!(e instanceof FreighterMissing)) setToast({ msg: explain(e, ctx), kind: 'err' });
@@ -182,9 +201,12 @@ export function Guards() {
     run(
       label,
       async () => {
-        for (const f of TESTNET.feeds) await setFeed(wallet, f, token, ONE);
+        let last: Sent | undefined;
+        for (const f of TESTNET.feeds) last = await setFeed(wallet, f, token, ONE);
+        return last;
       },
       'feed',
+      `${token === DUSD ? 'DUSD' : 'SAFE'} set to 1.000 on all three feeds.`,
     );
 
   const capUnits = draft.cap === '' ? (bal?.dusd ?? 0n) : toUnits(Number(draft.cap) || 0);
@@ -229,13 +251,14 @@ export function Guards() {
             {work === 'Making a test wallet' ? 'Making one…' : 'Use a test wallet instead'}
           </button>
         </div>
+        <p className="say gd-after">A test wallet is a key kept in this browser, for Stellar testnet only. Nothing to install.</p>
         {noFreighter && (
           <p className="say gd-after">
             Freighter isn’t in this browser.{' '}
             <a href="https://www.freighter.app" target="_blank" rel="noreferrer">
               Get Freighter ↗
             </a>
-            , switch it to Testnet and connect again. Or use a test wallet: nothing to install.
+            , switch it to Testnet and connect again.
           </p>
         )}
       </>
@@ -309,7 +332,7 @@ export function Guards() {
         </p>
         <div className="acts">
           {canPoke && (
-            <button className="btn" disabled={!!work} onClick={() => run('Running the keeper', () => poke(wallet, guard.id))}>
+            <button className="btn" disabled={!!work} onClick={() => run('Running the keeper', () => poke(wallet, guard.id), 'tripwire', (r) => POKED[tag<string>(r.result)] ?? 'The keeper ran.')}>
               {work === 'Running the keeper' && <span className="spin" />}
               Run the keeper now
             </button>
@@ -416,7 +439,7 @@ export function Guards() {
         <p className="say gd-after">
           {funded === false
             ? 'A new testnet account needs a little XLM for fees. Friendbot gives it for free.'
-            : `One signature. Your DUSD stays in your wallet until it fires${wallet.kind === 'freighter' ? '; Freighter asks first' : ''}.`}
+            : `One signature on Stellar testnet. Your DUSD stays in your wallet until it fires${wallet.kind === 'freighter' ? '; Freighter asks first' : ''}.`}
         </p>
       </>
     );
@@ -473,7 +496,7 @@ export function Guards() {
 
       {fires > 0 && <div key={fires} className="flash" aria-hidden="true" />}
       {work && wallet?.kind === 'freighter' && <div className="gd-sign">Check Freighter: {work.toLowerCase()}…</div>}
-      {toast && <Toast msg={toast.msg} kind={toast.kind} onClose={() => setToast(null)} />}
+      {toast && <Toast msg={toast.msg} kind={toast.kind} tx={toast.tx} onClose={() => setToast(null)} />}
     </main>
   );
 }

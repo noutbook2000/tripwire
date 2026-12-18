@@ -7,9 +7,10 @@
 // guard's confirmation window. The contract pays the keeper a small tip out of each swap.
 //
 //   node keeper.mjs                     one pass over all guards
-//   node keeper.mjs --for 270           keep watching for 270 seconds, one pass every 20 seconds
-//   node keeper.mjs --tend-demo-pool    first put the demo's DUSD/SAFE pool back near one to one
-//                                       (see demo-pool.mjs; GitHub Actions runs it this way)
+//   node keeper.mjs --for 3300          keep watching for 55 minutes, one pass every 20 seconds
+//   node keeper.mjs --tend-demo-pool    put the demo's DUSD/SAFE pool back near one to one first,
+//                                       and every 10 minutes while watching (see demo-pool.mjs;
+//                                       GitHub Actions runs it this way)
 //
 // Testnet access, and how the keeper gets an account without keeping a key, is in chain.mjs.
 
@@ -96,21 +97,36 @@ function once(msg) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const started = Date.now();
-if (TEND_POOL) {
+const TEND_EVERY_SECS = 600;
+
+async function tend() {
   try {
-    if (!(await tendDemoPool())) log('demo pool within 1% of one SAFE per DUSD');
+    if (!(await tendDemoPool())) once('demo pool within 1% of one SAFE per DUSD');
   } catch (e) {
     log(`demo pool not tended: ${shortError(e)}`); // its errors come from the router and tokens, not Tripwire
   }
 }
+
+const started = Date.now();
+let tended = 0;
 let passes = 0;
 let failed = 0;
+let poked = 0;
+let lastLive = -1;
 for (;;) {
+  if (TEND_POOL && Date.now() - tended >= TEND_EVERY_SECS * 1000) {
+    tended = Date.now();
+    await tend();
+  }
   passes++;
   try {
     const r = await pass();
-    log(`pass ${passes}: ${r.live} live guard${r.live === 1 ? '' : 's'}, ${r.sent} poked`);
+    poked += r.sent;
+    // a long watch logs only what changed, not every quiet pass
+    if (passes === 1 || r.sent > 0 || r.live !== lastLive) {
+      log(`pass ${passes}: ${r.live} live guard${r.live === 1 ? '' : 's'}, ${r.sent} poked`);
+    }
+    lastLive = r.live;
   } catch (e) {
     failed++;
     log(`pass ${passes} failed: ${short(e)}`);
@@ -118,4 +134,5 @@ for (;;) {
   if ((Date.now() - started) / 1000 + EVERY_SECS > RUN_FOR_SECS) break;
   await sleep(EVERY_SECS * 1000);
 }
+if (passes > 1) log(`done: ${passes} passes in ${Math.round((Date.now() - started) / 1000)} s, ${poked} poked, ${failed} failed`);
 if (failed === passes) process.exit(1);

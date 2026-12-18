@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { TESTNET } from '../lib/config';
 
 export function Logo({ size = 22 }: { size?: number }) {
   return (
@@ -49,16 +50,27 @@ export function AppBar({ here, children }: { here: 'try' | 'guards'; children?: 
   );
 }
 
-export function Toast({ msg, kind, onClose }: { msg: string; kind: 'ok' | 'err'; onClose: () => void }) {
+/** A short message at the bottom of the screen; with `tx`, a link to that transaction in the explorer. */
+export function Toast({ msg, kind, tx, onClose }: { msg: string; kind: 'ok' | 'err'; tx?: string; onClose: () => void }) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    const t = setTimeout(() => close.current(), kind === 'err' ? 9000 : 4500);
+    const t = setTimeout(() => close.current(), kind === 'err' ? 9000 : tx ? 8000 : 4500);
     return () => clearTimeout(t);
-  }, [msg, kind]);
+  }, [msg, kind, tx]);
   return (
     <div className={`toast ${kind}`} role={kind === 'err' ? 'alert' : 'status'}>
-      <span>{msg}</span>
+      <span>
+        {msg}
+        {tx && (
+          <>
+            {' '}
+            <a href={`${TESTNET.explorer}/tx/${tx}`} target="_blank" rel="noreferrer">
+              On chain ↗
+            </a>
+          </>
+        )}
+      </span>
       <button aria-label="Close" onClick={onClose}>
         ×
       </button>

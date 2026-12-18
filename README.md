@@ -45,7 +45,7 @@ Each promise on the site, and where to check it:
 | One lying oracle can't set it off | *Make one feed lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
-| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) pokes every live guard around the clock in public; see [The keeper](#the-keeper). |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too; see [The keeper](#the-keeper). |
 
 All 32 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
 
@@ -106,6 +106,18 @@ contract on the same coins, feeds and pool.
 Full list in [`deployments/testnet.json`](deployments/testnet.json). A recorded end-to-end run
 with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
 
+To check that the deployed Tripwire is this code, build it and compare it with what the network
+holds:
+
+```bash
+stellar contract build --package tripwire
+stellar contract fetch --network testnet --id CA66RF2LO3BQETVOPJKVYUDYAWMXYY7IX4JFNMVLG2HGF4FZY5UU5XLZ -o onchain.wasm
+shasum -a 256 target/wasm32v1-none/release/tripwire.wasm onchain.wasm
+```
+
+On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269a45e4669678`
+(stellar-cli 30.0.1, Rust 1.100.1; another compiler version may give a different hash).
+
 ## The web app
 
 `web/` is a small React app with three pages.
@@ -146,9 +158,11 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
   below their line and sends a transaction only when it changes something (armed, fired, disarmed);
 - it holds no key: the first time it has something to send it makes a fresh testnet account and
   has Friendbot fund it (or it signs with `KEEPER_SECRET` if you set one);
-- [GitHub Actions](.github/workflows/keeper.yml) runs it around the clock: a new run every five
-  minutes, each watching for four and a half, so guards fire with the site closed;
-- it also tends the demo pool ([`keeper/demo-pool.mjs`](keeper/demo-pool.mjs)). The demo's prices
+- [GitHub Actions](.github/workflows/keeper.yml) runs it so guards fire with the site closed.
+  GitHub treats the five-minute schedule as best effort and starts a run every 40 to 60 minutes,
+  so each run watches for 55 minutes, one pass every 20 seconds, and the next one queues behind
+  it;
+- it also tends the demo pool every 10 minutes ([`keeper/demo-pool.mjs`](keeper/demo-pool.mjs)). The demo's prices
   are set by hand, but its Soroswap pool is real, and every demo guard that fires sells DUSD into
   it. Left alone, a DUSD would buy less and less SAFE until the pool paid less than the guard's
   floor and Tripwire refused to swap (as it should). So when a DUSD buys more than 1% away from
@@ -210,8 +224,8 @@ target stops with a message saying so.
 cd keeper
 npm ci
 node keeper.mjs            # one pass over all guards
-node keeper.mjs --for 270  # keep watching for 270 seconds
-node keeper.mjs --tend-demo-pool  # first put the demo pool back near one SAFE per DUSD
+node keeper.mjs --for 3300 # keep watching for 55 minutes, one pass every 20 seconds
+node keeper.mjs --tend-demo-pool  # also keep the demo pool near one SAFE per DUSD
 ```
 
 | Variable | Default | Meaning |

@@ -26,7 +26,7 @@ contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for t
 contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
 deployments/testnet.json         every testnet address; the web app and the keeper import it
 scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh
-keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it every 5 min
+keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
 keeper/chain.mjs                 the keeper's testnet account, reads by simulation, sends
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
