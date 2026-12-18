@@ -53,8 +53,6 @@ h1, h2, h3, p { margin: 0; }
 .app-nav a:hover { color: var(--ink); }
 .app-nav a.on { color: var(--ink); text-decoration: underline; text-decoration-color: var(--wire); text-decoration-thickness: 2px; text-underline-offset: 9px; }
 .app-bar > .app-nav:last-child { margin-right: 0; }
-.nav-go span, .btn span { display: inline-block; transition: transform .35s var(--ease); }
-.nav-go:hover span, .btn:hover span { transform: translateX(5px); }
 
 /* ───────── the wire ───────── */
 .wire-svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; cursor: grab; }
@@ -76,7 +74,7 @@ h1, h2, h3, p { margin: 0; }
 .btn[disabled] { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ghost); cursor: default; }
 .btn-text { appearance: none; background: none; border: 0; padding: 8px 0; cursor: pointer; font: 500 17px/1 var(--sans); color: var(--ink); text-decoration: underline; text-underline-offset: 6px; text-decoration-color: var(--ghost); transition: text-decoration-color .2s; }
 .btn-text:hover { text-decoration-color: var(--wire); }
-.spin { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
+.spin { display: inline-block; flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ───────── screens ───────── */
@@ -109,6 +107,7 @@ h1, h2, h3, p { margin: 0; }
 .hang:hover .src, .hang:focus-visible .src { opacity: 1; transform: none; }
 .hero-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; padding-top: 24px; padding-bottom: clamp(28px, 6vh, 64px); }
 .hero-foot h1 { font: 400 clamp(42px, 5.6vw, 100px)/.95 var(--serif); letter-spacing: -.02em; max-width: 15ch; }
+.hero-say { margin: 22px 0 0; max-width: 44ch; font-size: 18px; line-height: 1.5; color: var(--ink-2); }
 .hero-foot h1 em, .trust em { font-style: italic; color: var(--wire); }
 
 /* 2 · how: a tall section, the stage stays put and the scroll plays it */
@@ -228,7 +227,7 @@ a.purse:hover { color: var(--ink); }
 .word.red { color: var(--wire); }
 .word small { font: 400 .5em/1 var(--sans); font-style: normal; color: var(--ink); margin-left: .5em; font-variant-numeric: tabular-nums; }
 .out { margin-top: 26px; display: flex; flex-direction: column; font: 400 clamp(40px, 4vw, 68px)/1.02 var(--serif); color: var(--wire); }
-.out i { font-family: var(--sans); font-style: normal; font-weight: 300; }
+.out i { font-style: italic; color: var(--ink-2); }
 .say { margin: 20px 0 36px; font-size: 19px; line-height: 1.45; color: var(--ink-2); max-width: 30ch; }
 .say a { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--ghost); white-space: nowrap; }
 .say a:hover { text-decoration-color: var(--wire); }
@@ -318,9 +317,6 @@ a.purse:hover { color: var(--ink); }
 /* ───────── your guards ───────── */
 .gd { min-height: 100svh; display: flex; flex-direction: column; }
 
-.pick { appearance: none; background: none; border: 0; padding: 4px 0; cursor: pointer; font: 500 17px/1.2 var(--sans); color: var(--ink-2); border-bottom: 2px solid transparent; transition: color .2s, border-color .2s; }
-.pick:hover { color: var(--ink); }
-.pick.on { color: var(--ink); border-bottom-color: var(--wire); }
 
 .gd-sign { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 55; padding: 12px 18px; border-radius: 14px; background: var(--amber); color: #1a1205; font-size: 15px; font-weight: 500; }
 
@@ -340,8 +336,12 @@ a.purse:hover { color: var(--ink); }
 .gd-amt.gd-red:focus { border-bottom-color: var(--wire); }
 label.big-num { cursor: text; }
 .sym-gap i { font-style: normal; }
-.choice { display: inline-flex; gap: .55em; }
-.choice .pick { font: inherit; line-height: 1.15; }
+.choice { position: relative; display: inline-block; }
+.choice-v { visibility: hidden; padding: 0 .9em 2px 0; white-space: nowrap; }
+.choice select { position: absolute; inset: 0; width: 100%; appearance: none; -webkit-appearance: none; margin: 0; padding: 0 .9em 2px 0; border: 0; border-bottom: 2px solid var(--ghost); border-radius: 0; background: none; font: inherit; line-height: 1.15; color: var(--ink); cursor: pointer; transition: border-color .2s; }
+.choice select:hover, .choice select:focus-visible { border-bottom-color: var(--ink); outline: none; }
+.choice option { background: #141414; color: var(--ink); font: 400 16px var(--sans); }
+.choice svg { position: absolute; right: .1em; top: 50%; width: .5em; height: .3em; margin-top: -.1em; pointer-events: none; fill: none; stroke: currentColor; stroke-width: 1.6; color: var(--ink-2); }
 .gd-more { margin-top: 14px; align-self: flex-start; font-size: 16px; }
 .gd-warn { margin: 18px 0 0; }
 .gd-after { margin: 18px 0 0; font-size: 17px; }
@@ -372,7 +372,8 @@ label.big-num { cursor: text; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; display: flex; gap: 16px; align-items: center; max-width: min(560px, calc(100vw - 32px)); padding: 14px 16px 14px 20px; border-radius: 16px; background: var(--ink); color: var(--bg); font-size: 16px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); animation: toast-in .3s ease-out both; }
 .toast.err { background: var(--wire); color: #fff; }
 .toast a { color: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 4px; white-space: nowrap; }
-.toast button { appearance: none; background: none; border: 0; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; opacity: .7; }
+.toast button { appearance: none; background: none; border: 0; padding: 0; color: inherit; font: inherit; font-size: 14px; cursor: pointer; opacity: .7; text-decoration: underline; text-underline-offset: 3px; }
+.toast button:hover { opacity: 1; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 
 .oops { padding: 160px 0 120px; }
@@ -393,6 +394,7 @@ label.big-num { cursor: text; }
   .wall-wire { position: relative; top: auto !important; transform: none; order: 2; margin: 6px 0 0; }
   .hero-foot { flex-direction: column; align-items: stretch; gap: 28px; padding-top: 8px; }
   .hero-foot h1 { font-size: clamp(38px, 10.5vw, 56px); }
+  .hero-say { margin-top: 16px; font-size: 17px; }
   .hero-foot .btn { width: 100%; }
   .home-acts { align-items: stretch; text-align: center; }
   .end-more .btn { width: 100%; }

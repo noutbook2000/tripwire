@@ -9,7 +9,7 @@ change your rules after you set them.
 
 <p>
   <a href="https://tripwire-phi-three.vercel.app"><img src="docs/img/home.jpg" width="49%" alt="Home: live mainnet stablecoin prices hanging over a red line at 0.970"></a>
-  <a href="https://tripwire-phi-three.vercel.app/#/try"><img src="docs/img/demo.jpg" width="49%" alt="Testnet demo: three price feeds, a price scale and your red line, with the price under the pointer"></a>
+  <a href="https://tripwire-phi-three.vercel.app/#/guards"><img src="docs/img/guards.jpg" width="49%" alt="Your guards: one sentence to fill in, and your red line on a price scale"></a>
 </p>
 
 **Live:** https://tripwire-phi-three.vercel.app: a mainnet peg monitor, a testnet demo where you
@@ -29,16 +29,16 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    **mainnet**: the page simulates calls to the RedStone and Reflector oracle contracts and applies
    Tripwire's own rule (drop stale, missing and outlying feeds, take the median). Hover a price
    to see the feeds behind it.
-2. **Click *Try the demo*, then *Start with the line at 0.970*** (about 20 seconds). The red line
+2. **Click *Try the demo*, then *Guard 1,000 DUSD at 0.970*** (about 20 seconds). The red line
    is your trigger: to pick another, drag it or click a price on the scale first (0.900 to
    0.995), and the button follows. The page makes a throwaway testnet account, takes 1,000 DUSD
-   from the faucet and creates a guard at your line.
-3. **Click *Make one feed lie*** (optional). One of the three feeds now says $0.40. The median
-   ignores it and nothing fires. *Calm it* puts it back.
-4. **Click *Crash it to 0.930*** (under a minute). Two feeds drop to $0.93 (or 3 cents under
-   your line, if you drew it lower; the button says where): the guard arms, waits out its
-   30-second window and fires through the real Soroswap pool. *See it on chain* opens the swap
-   on stellar.expert.
+   from the faucet and creates a guard at your line. Each step says what to do next.
+3. **Click *Make one source lie*** (optional). One of the three price sources now says $0.40.
+   The median ignores it and nothing fires. *Put it back* resets it.
+4. **Click *Crash the price to 0.930*** (under a minute). Two sources drop to $0.93 (or 3 cents
+   under your line, if you drew it lower; the button says where): the guard arms, waits out its
+   30-second window and fires through the real Soroswap pool. *See the swap on Stellar Expert*
+   opens the transaction.
 5. **Open *Your guards*** to use your own wallet: *Connect Freighter* (switched to Testnet), or
    *Use a test wallet instead*. *Take 1,000 test DUSD*, then fill in one sentence: how much to
    guard, your line (type it, or drag or click on the scale), how long the price must stay under
@@ -46,15 +46,15 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    state, where the price sits against your line, what you would get if it fired now (the
    contract's `preview`), and *Run the keeper now* and *Cancel guard*.
 
-The demo's three price feeds are shared and open, so the last visitor may have left them
-crashed. The demo says so, and starting puts them back at $1.000.
+The demo's three price sources are shared and open, so the last visitor may have left them
+crashed. The demo says so, and *Guard* puts them back at $1.000.
 
 Each promise on the site, and where to check it:
 
 | Claim | Check |
 | --- | --- |
 | Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ac3b4b3b…](https://stellar.expert/explorer/testnet/tx/ac3b4b3b9a53684e8eede0ba5187d98a871190173075f9bf7f7736efc05aef3f)); coins move inside the firing transaction ([8ee14d0a…](https://stellar.expert/explorer/testnet/tx/8ee14d0a673c6b8aba28193c9732fb7e9ad9ec45b87a424a2a8ca21a582247c2)); `cancel_guard` sets the allowance back to zero ([da47005e…](https://stellar.expert/explorer/testnet/tx/da47005e606b0c6ca872283343851434ddbb3022949779706d3ff7c8287cb288)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
-| One lying oracle can't set it off | *Make one feed lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
+| One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
 | No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too; see [The keeper](#the-keeper). |
@@ -138,23 +138,24 @@ On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269
   and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet, no fees),
   with the contract's own rule: stale, missing and outlying feeds are dropped and the median of
   the rest decides. Hover a price to see its sources.
-- **Testnet demo** (`#/try`): one screen, one button that names what it will do. A price scale
-  runs down the room; set your red line on it (drag it or click a price; the price shows next to
-  the pointer). *Start with the line at …* makes a throwaway test wallet, takes 1,000 DUSD from
-  the faucet and guards it at that line. *Crash it to …* drops two of the three open feeds under
-  your line; the page acts as a keeper while it is open (the [keeper](#the-keeper) runs anyway),
-  so you watch the guard arm, wait out its 30-second window and fire through the real Soroswap
-  pool. *Make one feed lie* moves only one feed, which the median ignores. *Run it again at …*
-  swaps the SAFE back to DUSD through the same pool and starts over. You can also drag any feed
-  yourself.
+- **Testnet demo** (`#/try`): one screen, three steps (your line, crash, out). The heading says
+  what to do now and the one button names what it will do. A price scale runs down the room;
+  set your red line on it (drag it or click a price; the price shows next to the pointer).
+  *Guard 1,000 DUSD at …* makes a throwaway test wallet, takes 1,000 DUSD from the faucet and
+  guards it at that line. *Crash the price to …* drops two of the three open price sources
+  (feeds) under your line; the page acts as a keeper while it is open (the [keeper](#the-keeper)
+  runs anyway), so you watch the guard arm, wait out its 30-second window and fire through the
+  real Soroswap pool. *Make one source lie* moves only one source, which the median ignores.
+  *Play again at …* swaps the SAFE back to DUSD through the same pool and starts over. You can
+  also drag any source yourself.
 - **Your guards** (`#/guards`): the app itself, with your own wallet. Connect
   [Freighter](https://www.freighter.app) on Testnet (it signs every transaction; the page never
   sees a key), or use a test wallet kept in this browser. Then:
   - your DUSD, SAFE and *Take 1,000 test DUSD* (once an hour);
   - one sentence to fill in: how much DUSD, your line from $0.900 to $0.995 (type it, or drag or
-    click on the price scale), how long the price must stay under it (30 s, 2 min, 10 min), and
-    under *Slippage, keeper tip, expiry* the slippage limit, the keeper tip and when the guard
-    expires. One signature creates the guard and its allowance;
+    click on the price scale), how long the price must stay under it (a menu: 30 s, 2 min,
+    10 min), and under *Slippage, keeper tip, expiry* the slippage limit, the keeper tip and when
+    the guard expires. One signature creates the guard and its allowance;
   - each live guard: *Watching*, *Under the line*, *Armed* with a countdown, or *Unsure* when the
     feeds disagree; the price against your line; what you would get if it fired now; *Run the
     keeper now* and *Cancel guard*;

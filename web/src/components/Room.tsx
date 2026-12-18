@@ -78,7 +78,7 @@ export function useTrace(market: Health | null, phase: string, fires: number): T
 export function Peg() {
   return (
     <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
-      <span>$1 peg</span>
+      <span>should be $1</span>
     </div>
   );
 }
@@ -248,7 +248,7 @@ export function LineWire(props: { box: RefObject<HTMLDivElement | null>; line: n
           e.preventDefault();
         }}
       >
-        <Wire room={64} pulse={line} />
+        <Wire room={64} pulse={line} touchable={false} />
         <span className="wire-tag f-tag">
           {line.toFixed(3)}
           <em>

@@ -14,6 +14,8 @@ type Props = {
   pulse?: unknown;
   /** How hard a pulse plucks. */
   strength?: number;
+  /** Whether the pointer can grab and bend it. Off where the line marks a price and must stay straight. */
+  touchable?: boolean;
 };
 
 /**
@@ -21,7 +23,7 @@ type Props = {
  * The pointer can grab it, scrolling plucks it, and it rings down by itself.
  * It only animates while it has energy, so a still wire costs nothing.
  */
-export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, className = '', pulse, strength = 3 }: Props) {
+export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, className = '', pulse, strength = 3, touchable = true }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const line = useRef<SVGPathElement>(null);
   const glow = useRef<SVGPathElement>(null);
@@ -100,7 +102,7 @@ export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, cla
       return { x: e.clientX - r.left, y: e.clientY - r.top, inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom };
     };
     const onMove = (e: PointerEvent) => {
-      if (still || e.pointerType === 'touch') return;
+      if (still || !touchable || e.pointerType === 'touch') return;
       const p = local(e);
       if (!p.inside) {
         grab = null; // let go: it snaps back and rings
@@ -120,6 +122,7 @@ export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, cla
       if (Math.abs(dy) > 2) pluck(0.32, Math.max(-2.2, Math.min(2.2, dy * 0.05)));
     };
     const onTap = (e: PointerEvent) => {
+      if (!touchable) return;
       const p = local(e);
       if (p.inside) pluck(p.x / w, p.y > mid ? -6 : 6);
     };
@@ -141,9 +144,13 @@ export function Wire({ room = 90, scrollPluck = false, pluckOnMount = false, cla
       el.removeEventListener('pointerdown', onTap);
       window.removeEventListener('scroll', onScroll);
     };
-  }, [room, scrollPluck, pluckOnMount]);
+  }, [room, scrollPluck, pluckOnMount, touchable]);
 
+  // a line that marks a price starts still; it rings only when it moves
+  const last = useRef<unknown>(touchable ? undefined : pulse);
   useEffect(() => {
+    if (!touchable && pulse === last.current) return;
+    last.current = pulse;
     if (pulse !== undefined) api.current?.pluck(0.5 + (Math.random() - 0.5) * 0.4, strength);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pulse]);

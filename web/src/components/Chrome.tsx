@@ -21,7 +21,7 @@ export function Nav() {
         <nav className="nav-links">
           <a href="#/guards">Your guards</a>
           <a className="nav-go" href="#/try">
-            Demo <span>→</span>
+            Demo
           </a>
         </nav>
       </div>
@@ -66,14 +66,12 @@ export function Toast({ msg, kind, tx, onClose }: { msg: string; kind: 'ok' | 'e
           <>
             {' '}
             <a href={`${TESTNET.explorer}/tx/${tx}`} target="_blank" rel="noreferrer">
-              On chain ↗
+              On chain
             </a>
           </>
         )}
       </span>
-      <button aria-label="Close" onClick={onClose}>
-        ×
-      </button>
+      <button onClick={onClose}>Close</button>
     </div>
   );
 }

@@ -34,7 +34,7 @@ type Phase = 'start' | 'ready' | 'guarded' | 'below' | 'unsure' | 'armed' | 'out
 const LIVE: GuardState[] = ['Watching', 'Armed'];
 const ONE = 100_000_000_000_000n;
 const CONFIRM_SECS = 30;
-const STEPS = ['Guard', 'Crash', 'Out'];
+const STEPS = ['Your line', 'Crash', 'Out'];
 /** Which of the three steps each phase is on (3 = all done). */
 const STEP: Record<Phase, number> = { start: 0, ready: 0, guarded: 1, unsure: 1, below: 2, armed: 2, out: 3 };
 /** How far "Guard" has got, by what the page is doing right now. */
@@ -194,7 +194,7 @@ export function Try() {
     for (let i = 0; i < 3; i++) {
       const f = safeFeeds[i];
       if (!f || f.price !== ONE || nowSec() - Number(f.timestamp) > day) {
-        await send(`Refreshing SAFE feed ${FEED_NAMES[i]}`, () => setFeed(w, TESTNET.feeds[i], SAFE, ONE), 'feed');
+        await send(`Refreshing SAFE price ${FEED_NAMES[i]}`, () => setFeed(w, TESTNET.feeds[i], SAFE, ONE), 'feed');
       }
     }
     for (let i = 0; i < 3; i++) {
@@ -202,7 +202,7 @@ export function Try() {
       if (t === null) continue;
       const cur = dusdFeeds[i];
       if (cur && cur.price === t && nowSec() - Number(cur.timestamp) < day) continue;
-      await send(`Setting feed ${FEED_NAMES[i]} to ${fromP14(t).toFixed(2)}`, () => setFeed(w, TESTNET.feeds[i], DUSD, t), 'feed');
+      await send(`Setting source ${FEED_NAMES[i]} to ${fromP14(t).toFixed(3)}`, () => setFeed(w, TESTNET.feeds[i], DUSD, t), 'feed');
     }
   };
 
@@ -273,63 +273,77 @@ export function Try() {
   const fillTo = (i: number) =>
     i <= step ? 1 : i > step + 1 ? 0 : guarding ? guardProg : step === 1 && work?.startsWith('Setting') ? 0.5 : 0;
   const confirm = live ? Number(live.confirm_secs) : CONFIRM_SECS;
+  const confirmWords = `${confirm}-second`;
 
   const changed = pending.filter((v) => v !== null).length;
   const canDrag = !!wallet && !work && phase !== 'start';
   const rec = lastFired ? fired(lastFired) : null;
   const hash = lastFired ? fireTx[String(lastFired.id)] : undefined;
 
+  // what to do now, in plain words: the heading is the instruction, the text says why
+  const dusdNow = amount(bal?.dusd && bal.dusd > 0n ? bal.dusd : 1_000n * 10_000_000n, 0);
   const copy: Record<Phase, { word: string; tone: string; text: string }> = {
-    start: { word: '', tone: '', text: `Take 1,000 test dollars, guard them at your red line, then crash their price yourself. Set the line first: ${TOUCH ? 'drag it or tap a price' : 'drag it or click a price'}. Free, nothing to install.` },
-    ready: { word: 'Unguarded', tone: '', text: `Set your red line: ${TOUCH ? 'drag it or tap a price' : 'drag it or click a price'}. Then guard your DUSD.` },
+    start: {
+      word: 'Draw your line',
+      tone: '',
+      text: `DUSD is a test dollar. If its price falls under your red line, Tripwire swaps it for a safe coin. ${TOUCH ? 'Drag the line or tap a price' : 'Drag the line or click a price'}, then press Guard. Free, about 20 seconds.`,
+    },
+    ready: {
+      word: 'Draw your line',
+      tone: '',
+      text: `If DUSD falls under your red line, Tripwire swaps it for a safe coin. ${TOUCH ? 'Drag the line or tap a price' : 'Drag the line or click a price'}, then guard your DUSD.`,
+    },
     guarded: {
-      word: 'Guarded',
+      word: 'Now crash it',
       tone: '',
       text:
         liars.length === 1
-          ? `Feed ${liars[0].n} says ${liars[0].p.toFixed(3)}, far from the other two. It’s ignored: one feed can’t move the price.`
+          ? `Source ${liars[0].n} says ${liars[0].p.toFixed(3)}, far from the other two, so Tripwire ignores it: one source can’t set it off.`
           : liars.length > 1
-            ? `Feeds ${liars.map((l) => l.n).join(' and ')} are ignored: they’re too far from the rest.`
-            : `${amount(live?.cap ?? 0n, 0)} DUSD guarded at ${trigger.toFixed(3)}. Now crash the price, or drag two feeds under the red line.`,
+            ? `Sources ${liars.map((l) => l.n).join(' and ')} are too far from the rest, so Tripwire ignores them.`
+            : `Your ${amount(live?.cap ?? 0n, 0)} DUSD are guarded at ${trigger.toFixed(3)}. Press the button to drop the price under your line, or drag two of the three price sources down yourself.`,
     },
-    below: { word: 'Below', tone: 'amber', text: 'Two feeds agree it’s under the line. Arming.' },
-    unsure: { word: 'Unsure', tone: '', text: 'The feeds disagree, so there’s no price to trust. It holds still.' },
+    below: { word: 'Under your line', tone: 'amber', text: `Two of the three sources agree DUSD is under ${trigger.toFixed(3)}. Tripwire starts a ${confirmWords} wait.` },
+    unsure: { word: 'No clear price', tone: '', text: 'The three sources are too far apart, so there’s no price to trust. Tripwire waits and does nothing.' },
     armed: {
-      word: 'Armed',
+      word: 'Getting you out',
       tone: 'amber',
       text:
         median !== null && median >= trigger
-          ? 'Back above the line. It stands down.'
+          ? 'The price is back above your line, so Tripwire stands down.'
           : left > 0
-            ? 'Waiting to be sure it stays below.'
-            : 'Swapping you out.',
+            ? `Tripwire waits ${confirm} seconds to be sure the drop is real, then swaps your DUSD for SAFE.`
+            : 'Swapping your DUSD for SAFE now.',
     },
     out: {
-      word: 'Out',
+      word: 'You’re out',
       tone: 'red',
-      text: 'Swapped into SAFE through Soroswap, at a fair price.',
+      text: 'Tripwire swapped your DUSD for SAFE at a fair price, before it could fall further.',
     },
   };
+  // while the first click works: a wallet, free coins, then the guard
+  const setUp = guarding ? { word: 'Setting up', tone: '', text: `A test wallet, ${dusdNow} free DUSD, and your guard at ${line.toFixed(3)}. About 20 seconds.` } : null;
   const moved = FEED_NAMES.filter((_, i) => pending[i] !== null);
-  // the feeds are shared: someone may have left them crashed or apart before you came
+  // the sources are shared: someone may have left them crashed or apart before you came
   const leftOff =
     (phase === 'start' || phase === 'ready') &&
     !!market?.readings.some((r) => tag<string>(r.status) !== 'Missing' && Math.abs(fromP14(r.price) - 1) >= 0.0005);
-  const before = leftOff
+  const after = leftOff
     ? median === null
-      ? 'Someone left the three feeds far apart, so there’s no price right now. Starting puts them back at 1.000. '
-      : `Someone left DUSD at ${median.toFixed(3)}. Starting puts all three feeds back at 1.000. `
+      ? ' The last visitor left the price sources apart; Guard resets them to 1.000.'
+      : ` The last visitor left DUSD at ${median.toFixed(3)}; Guard resets it to 1.000.`
     : '';
   const c =
-    moved.length && !work
+    setUp ??
+    (moved.length && !work
       ? {
           ...copy[phase],
           text:
             moved.length === 1
-              ? `You moved feed ${moved[0]} to ${pending[FEED_NAMES.indexOf(moved[0])]!.toFixed(3)}. It counts once you send it.`
-              : `You moved feeds ${moved.join(' and ')}. They count once you send them.`,
+              ? `You moved source ${moved[0]} to ${pending[FEED_NAMES.indexOf(moved[0])]!.toFixed(3)}. It counts once you send it.`
+              : `You moved sources ${moved.join(' and ')}. They count once you send them.`,
         }
-      : { ...copy[phase], text: before + copy[phase].text };
+      : { ...copy[phase], text: copy[phase].text + after });
 
   let primary: { label: string; onClick?: () => void; off?: boolean };
   let secondary: { label: string; onClick: () => void } | null = null;
@@ -344,19 +358,18 @@ export function Try() {
         feeds(vals);
       },
     };
-  else if (phase === 'start') primary = { label: `Start with the line at ${line.toFixed(3)}`, onClick: start };
-  else if (phase === 'ready' || phase === 'out')
-    primary = { label: `${phase === 'out' ? 'Run it again' : 'Guard my DUSD'} at ${line.toFixed(3)}`, onClick: start };
+  else if (phase === 'start' || phase === 'ready') primary = { label: `Guard ${dusdNow} DUSD at ${line.toFixed(3)}`, onClick: start };
+  else if (phase === 'out') primary = { label: `Play again at ${line.toFixed(3)}`, onClick: start };
   else if (phase === 'guarded') {
     // under your line wherever you drew it, and still above the bottom of the room
     const crash = Math.max(LO + 0.01, Math.min(0.93, snap(trigger - 0.03)));
-    primary = { label: `Crash it to ${crash.toFixed(3)}`, onClick: () => feeds([crash, crash, null]) };
-    secondary = outlier ? { label: 'Calm it', onClick: () => feeds([1, 1, 1]) } : { label: 'Make one feed lie', onClick: () => feeds([1, 1, 0.4]) };
-  } else if (phase === 'below') primary = { label: 'Arming', off: true };
-  else if (phase === 'unsure') primary = { label: 'Calm the price', onClick: () => feeds([1, 1, 1]) };
+    primary = { label: `Crash the price to ${crash.toFixed(3)}`, onClick: () => feeds([crash, crash, null]) };
+    secondary = outlier ? { label: 'Put it back', onClick: () => feeds([1, 1, 1]) } : { label: 'Make one source lie', onClick: () => feeds([1, 1, 0.4]) };
+  } else if (phase === 'below') primary = { label: 'Starting the wait', off: true };
+  else if (phase === 'unsure') primary = { label: 'Put the price back to 1.000', onClick: () => feeds([1, 1, 1]) };
   else {
-    primary = { label: left > 0 ? `Firing in ${left}s` : 'Firing', off: true };
-    secondary = { label: 'Calm it', onClick: () => feeds([1, 1, 1]) };
+    primary = { label: left > 0 ? `Swapping in ${left}s` : 'Swapping', off: true };
+    secondary = { label: 'Put the price back', onClick: () => feeds([1, 1, 1]) };
   }
   if (changed && !work) secondary = { label: 'Undo', onClick: () => setPending([null, null, null]) };
 
@@ -393,9 +406,12 @@ export function Try() {
         {phase === 'out' && rec ? (
           <div className="out">
             <span>
-              {amount(rec.amount_in, 0)} DUSD <i>→</i>
+              {amount(rec.amount_in, 0)} DUSD
             </span>
-            <span>{amount(rec.amount_out)} SAFE</span>
+            <span>
+              <i>became </i>
+              {amount(rec.amount_out)} SAFE
+            </span>
           </div>
         ) : (
           c.word && (
@@ -410,14 +426,13 @@ export function Try() {
             <i style={{ width: `${(left / confirm) * 100}%` }} />
           </div>
         )}
-        {phase === 'start' && <h1 className="word">Break a peg</h1>}
         <p className="say">
           {c.text}
           {phase === 'out' && hash && !moved.length && (
             <>
               {' '}
               <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
-                See it on chain ↗
+                See the swap on Stellar Expert
               </a>
             </>
           )}
@@ -496,12 +511,12 @@ function Instrument(props: {
   const median = market?.ok ? fromP14(market.price) : null;
 
   return (
-    <section className="inst" aria-label="DUSD price feeds">
+    <section className="inst" aria-label="DUSD price sources">
       <div className="faders" ref={box}>
         <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
         <Scale box={box} />
         <Peg />
-        <PriceMark market={market} line={line} name="DUSD now · middle of 3 feeds" />
+        <PriceMark market={market} line={line} name="DUSD price · middle of 3 sources" />
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {
             const p = cur[i];
@@ -531,14 +546,14 @@ function Instrument(props: {
                 onPointerMove={move}
                 role="slider"
                 tabIndex={props.canDrag ? 0 : -1}
-                aria-label={`Feed ${n}`}
+                aria-label={`Price source ${n}`}
                 aria-valuemin={LO}
                 aria-valuemax={HI}
                 aria-valuenow={q ?? p ?? undefined}
                 onKeyDown={key}
               >
                 <i className="t-rail" />
-                <span className="t-name">Feed {n}</span>
+                <span className="t-name">Source {n}</span>
                 {p !== null && (
                   <div
                     className={`knob ${left ? 'reset' : st}${p < line && st === 'Used' && !left ? ' below' : ''}${q !== null ? ' left' : ''}`}
@@ -547,11 +562,7 @@ function Instrument(props: {
                     <b>{n}</b>
                     <span>
                       {p.toFixed(3)}
-                      {q !== null ? <em>on chain</em> : left ? (
-                        <em>
-                          back to 1.000<i className="long"> when you start</i>
-                        </em>
-                      ) : st === 'Outlier' && <em>ignored</em>}
+                      {q !== null ? <em>on chain</em> : !left && st === 'Outlier' && <em>ignored</em>}
                     </span>
                   </div>
                 )}

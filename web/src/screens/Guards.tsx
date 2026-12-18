@@ -150,7 +150,7 @@ export function Guards() {
     const out = f && fired(f);
     if (out) {
       setFires((n) => n + 1);
-      const msg = `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD → ${amount(out.amount_out)} SAFE.`;
+      const msg = `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD swapped for ${amount(out.amount_out)} SAFE.`;
       // keep the link when it was this page's own poke that fired it
       setToast((t) => ({ msg, kind: 'ok', tx: t?.kind === 'ok' ? t.tx : undefined }));
     }
@@ -257,7 +257,7 @@ export function Guards() {
           <p className="say gd-after">
             Freighter isn’t in this browser.{' '}
             <a href="https://www.freighter.app" target="_blank" rel="noreferrer">
-              Get Freighter ↗
+              Get Freighter
             </a>
             , switch it to Testnet and connect again.
           </p>
@@ -506,7 +506,7 @@ export function Guards() {
   const walletLine = wallet && (
     <p className="gd-wallet">
       <a href={`${TESTNET.explorer}/account/${wallet.address}`} target="_blank" rel="noreferrer">
-        {short(wallet.address, 4)} ↗
+        {short(wallet.address, 4)}
       </a>
       {bal && ` · ${amount(bal.safe, 0)} SAFE`}
       <button className="btn-text" onClick={leave}>
@@ -544,7 +544,7 @@ export function Guards() {
             <PriceTrace trace={trace} now={now} median={median} line={line} />
             <Scale box={box} />
             <Peg />
-            <PriceMark market={dusd} line={line} name="DUSD now" />
+            <PriceMark market={dusd} line={line} name="DUSD price" />
             <LineWire box={box} line={line} label={wireLabel} onLine={drag} />
           </div>
         </section>
@@ -564,12 +564,22 @@ export function Guards() {
 /** A word in a sentence that can be one of a few values. */
 function Choice({ value, options, show, onPick, label }: { value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void; label: string }) {
   return (
-    <span className="choice" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o} className={`pick${o === value ? ' on' : ''}`} aria-pressed={o === value} onClick={() => onPick(o)}>
-          {show(o)}
-        </button>
-      ))}
+    // a plain menu: one value in the sentence, the others a click away
+    <span className="choice">
+      {/* sizes the menu to the value shown, not to its longest option */}
+      <span className="choice-v" aria-hidden="true">
+        {show(value)}
+      </span>
+      <select aria-label={label} value={value} onChange={(e) => onPick(Number(e.target.value))}>
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {show(o)}
+          </option>
+        ))}
+      </select>
+      <svg viewBox="0 0 10 6" aria-hidden="true">
+        <path d="M1 1l4 4 4-4" />
+      </svg>
     </span>
   );
 }
@@ -607,7 +617,7 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                   <span className="r-what">
                     {f ? (
                       <>
-                        <b>Fired</b> {amount(f.amount_in)} DUSD → {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(3)}
+                        <b>Fired</b> {amount(f.amount_in)} DUSD swapped for {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(3)}
                       </>
                     ) : (
                       <>
@@ -618,7 +628,7 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                   </span>
                   {hash ? (
                     <a href={`${TESTNET.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
-                      on chain ↗
+                      on chain
                     </a>
                   ) : (
                     <span />
@@ -640,7 +650,7 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                 <span className="r-id">{e.kind === 'market_set' ? '' : `#${String(e.id)}`}</span>
                 <span className="r-what">{describe(e, isMine(e))}</span>
                 <a href={`${TESTNET.explorer}/tx/${e.hash}`} target="_blank" rel="noreferrer">
-                  {ago(now - e.at)} ↗
+                  {ago(now - e.at)}
                 </a>
               </li>
             ))}
@@ -689,7 +699,7 @@ function describe(e: TwEvent, mine: boolean) {
     case 'guard_fired':
       return (
         <>
-          <b>Fired</b> {amount(d.amount_in as bigint)} DUSD → {amount(d.amount_out as bigint)} SAFE {you}
+          <b>Fired</b> {amount(d.amount_in as bigint)} DUSD swapped for {amount(d.amount_out as bigint)} SAFE {you}
         </>
       );
     case 'guard_cancelled':

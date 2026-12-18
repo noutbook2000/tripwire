@@ -143,12 +143,18 @@ function Hero({ board }: { board: Board | null }) {
         </div>
       </div>
       <div className="hero-foot wrap">
-        <h1>
-          If a dollar falls through the line, <em>you’re out.</em>
-        </h1>
+        <div className="hero-copy">
+          <h1>
+            If a dollar falls through the line, <em>you’re out.</em>
+          </h1>
+          <p className="hero-say">
+            Tripwire watches your stablecoins on Stellar. Draw a line under the price; if a coin falls through it, Tripwire swaps it for
+            one you trust. Your coins stay in your wallet until then.
+          </p>
+        </div>
         <div className="home-acts">
           <a className="btn" href="#/try">
-            Try the demo <span>→</span>
+            Try the demo
           </a>
           <a className="btn-text" href="#/guards">
             Guard your own coins
@@ -435,7 +441,7 @@ function End() {
         </p>
         <div className="home-acts">
           <a className="btn" href="#/try">
-            Try the demo <span>→</span>
+            Try the demo
           </a>
           <a className="btn-text" href="#/guards">
             Guard your own coins
@@ -444,10 +450,10 @@ function End() {
       </div>
       <footer className="end-foot wrap">
         <a href={REPO} target="_blank" rel="noreferrer">
-          GitHub ↗
+          GitHub
         </a>
         <a href={`${TESTNET.explorer}/contract/${TESTNET.tripwire}`} target="_blank" rel="noreferrer">
-          Contract ↗
+          Contract
         </a>
         <span>Testnet demo. Not financial advice.</span>
       </footer>
