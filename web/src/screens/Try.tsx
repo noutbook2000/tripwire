@@ -37,6 +37,39 @@ const CONFIRM_SECS = 30;
 const STEPS = ['Guard', 'Crash', 'Out'];
 /** Which of the three steps each phase is on (3 = all done). */
 const STEP: Record<Phase, number> = { start: 0, ready: 0, guarded: 1, unsure: 1, below: 2, armed: 2, out: 3 };
+/** How far "Guard" has got, by what the page is doing right now. */
+const GUARD_STAGE: [string, number][] = [
+  ['Creating', 0.15],
+  ['Taking', 0.35],
+  ['Swapping', 0.35],
+  ['Refreshing', 0.55],
+  ['Setting', 0.7],
+  ['Guarding', 0.88],
+];
+
+// ───────── the price as it moves, kept for the chart (this tab only) ─────────
+type Sample = { t: number; p: number | null; ph: Phase };
+type Mark = { t: number; p: number };
+type Trace = { s: Sample[]; m: Mark[] };
+const TRACE_KEY = 'tripwire.lab.trace.v1';
+const SPAN = 180; // seconds of history on the chart
+const KEEP = 900;
+const loadTrace = (): Trace => {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(TRACE_KEY) ?? 'null');
+    if (v && Array.isArray(v.s) && Array.isArray(v.m)) return v;
+  } catch {
+    /* nothing kept */
+  }
+  return { s: [], m: [] };
+};
+const keepTrace = (t: Trace) => {
+  try {
+    sessionStorage.setItem(TRACE_KEY, JSON.stringify(t));
+  } catch {
+    /* storage full or blocked: the chart just starts over next time */
+  }
+};
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 export function Try() {
@@ -53,6 +86,9 @@ export function Try() {
   const [line, setLine] = useState(0.97);
   const [pending, setPending] = useState<(number | null)[]>([null, null, null]);
   const [flash, setFlash] = useState(0);
+  const [trace, setTrace] = useState<Trace>(loadTrace);
+  const [guarding, setGuarding] = useState(false);
+  const [guardProg, setGuardProg] = useState(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const keeperBusy = useRef(false);
 
@@ -209,18 +245,23 @@ export function Try() {
 
   const start = () =>
     run(async () => {
-      setWork('Creating a test wallet');
-      let w = wallet;
-      if (!w) {
-        try {
-          w = await createTestWallet();
-        } catch (e) {
-          setToast({ msg: explain(e), kind: 'err' });
-          throw e;
+      setGuarding(true);
+      try {
+        setWork('Creating a test wallet');
+        let w = wallet;
+        if (!w) {
+          try {
+            w = await createTestWallet();
+          } catch (e) {
+            setToast({ msg: explain(e), kind: 'err' });
+            throw e;
+          }
+          setWallet(w);
         }
-        setWallet(w);
+        await guardUp(w);
+      } finally {
+        setGuarding(false);
       }
-      await guardUp(w);
     });
 
   const feeds = (vals: (number | null)[]) => wallet && run(() => setFeeds(wallet, vals.map((v) => (v === null ? null : toP14(v)))));
@@ -244,6 +285,37 @@ export function Try() {
   else if (live) phase = 'guarded';
   else if (lastFired) phase = 'out';
   else phase = 'ready';
+
+  // one sample per read of the chain; a mark where a guard of ours fired
+  useEffect(() => {
+    if (!market) return;
+    const t = nowSec();
+    setTrace((tr) => {
+      const next = { s: [...tr.s.filter((x) => x.t > t - KEEP), { t, p: median, ph: phase }], m: tr.m.filter((x) => x.t > t - KEEP) };
+      keepTrace(next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [market]);
+  useEffect(() => {
+    if (!flash || median === null) return;
+    const t = nowSec();
+    setTrace((tr) => {
+      const next = { ...tr, m: [...tr.m, { t, p: median }] };
+      keepTrace(next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flash]);
+
+  // the line between two steps fills as the work gets done
+  useEffect(() => {
+    setGuardProg((g) => (guarding ? Math.max(g, GUARD_STAGE.find(([k]) => work?.startsWith(k))?.[1] ?? 0.05) : 0));
+  }, [guarding, work]);
+  const step = guarding ? 0 : STEP[phase];
+  const fillTo = (i: number) =>
+    i <= step ? 1 : i > step + 1 ? 0 : guarding ? guardProg : step === 1 && work?.startsWith('Setting') ? 0.5 : 0;
+  const confirm = live ? Number(live.confirm_secs) : CONFIRM_SECS;
 
   const changed = pending.filter((v) => v !== null).length;
   const canDrag = !!wallet && !work && phase !== 'start';
@@ -338,7 +410,12 @@ export function Try() {
       <section className="lab-state wrap">
         <ol className="steps" aria-label="Steps">
           {STEPS.map((s, i) => (
-            <li key={s} className={i < STEP[phase] ? 'done' : i === STEP[phase] ? 'now' : undefined} aria-current={i === STEP[phase] ? 'step' : undefined}>
+            <li
+              key={s}
+              className={i < step ? 'done' : i === step ? 'now' : undefined}
+              aria-current={i === step ? 'step' : undefined}
+              style={{ '--fill': fillTo(i) } as React.CSSProperties}
+            >
               <b>{i + 1}</b>
               {s}
             </li>
@@ -362,6 +439,11 @@ export function Try() {
               {phase === 'armed' && left > 0 && <small>{left}s</small>}
             </h1>
           )
+        )}
+        {phase === 'armed' && left > 0 && (
+          <div className="fuse" aria-hidden="true">
+            <i style={{ width: `${(left / confirm) * 100}%` }} />
+          </div>
         )}
         {phase === 'start' && <h1 className="word">Break a peg</h1>}
         <p className="say">
@@ -397,6 +479,8 @@ export function Try() {
         pending={pending}
         setPending={setPending}
         canDrag={canDrag}
+        trace={trace}
+        now={now}
       />
 
       {flash > 0 && <div key={flash} className="flash" aria-hidden="true" />}
@@ -421,6 +505,8 @@ function Instrument(props: {
   pending: (number | null)[];
   setPending: (f: (p: (number | null)[]) => (number | null)[]) => void;
   canDrag: boolean;
+  trace: Trace;
+  now: number;
 }) {
   const { feeds, market, line, pending, setPending } = props;
   const box = useRef<HTMLDivElement>(null);
@@ -453,9 +539,12 @@ function Instrument(props: {
     if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) props.onLine(priceAt(e.clientY, 0.9, 0.995));
   };
 
+  const median = market?.ok ? fromP14(market.price) : null;
+
   return (
     <section className="inst" aria-label="DUSD price feeds">
       <div className="faders" ref={box}>
+        <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
         <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
           <span>$1</span>
         </div>
@@ -510,8 +599,8 @@ function Instrument(props: {
                   >
                     <b>{n}</b>
                     <span>
-                      {q !== null ? `on chain ${p.toFixed(3)}` : p.toFixed(3)}
-                      {st === 'Outlier' && q === null && <em>ignored</em>}
+                      {p.toFixed(3)}
+                      {q !== null ? <em>on chain</em> : st === 'Outlier' && <em>ignored</em>}
                     </span>
                   </div>
                 )}
@@ -551,5 +640,46 @@ function Instrument(props: {
         </div>
       </div>
     </section>
+  );
+}
+
+// ───────────────────────── the chart: the price Tripwire trusts, over the last minutes ─────────────────────────
+
+function PriceTrace({ trace, now, median, line }: { trace: Trace; now: number; median: number | null; line: number }) {
+  const X = (t: number) => Math.max(0, 100 - ((now - t) / SPAN) * 100);
+  const Y = (p: number) => fy(p) * 100;
+  const s = trace.s;
+  const inside = s.findIndex((x) => now - x.t <= SPAN);
+  // the last sample before the window starts the line at the left edge
+  const seen = inside === -1 ? s.slice(-1) : s.slice(Math.max(0, inside - 1));
+
+  // steps, not slopes: a feed jumps when its new price lands
+  const d = { line: '', armed: '' };
+  seen.forEach((a, i) => {
+    if (a.p === null) return;
+    const b = seen[i + 1];
+    let seg = `M${X(a.t)} ${Y(a.p)}H${b ? X(b.t) : 100}`;
+    if (b && b.p !== null) seg += `V${Y(b.p)}`;
+    d[a.ph === 'armed' ? 'armed' : 'line'] += seg;
+  });
+  const lead = seen[0];
+  const before = lead && lead.p !== null && X(lead.t) > 0 ? `M0 ${Y(lead.p)}H${X(lead.t)}` : '';
+  const marks = trace.m.filter((m) => now - m.t <= SPAN);
+
+  return (
+    <div className="f-trace" aria-hidden="true">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+        {before && <path className="tr-before" d={before} />}
+        {d.line && <path className="tr-line" d={d.line} />}
+        {d.armed && <path className="tr-armed" d={d.armed} />}
+      </svg>
+      {marks.map((m) => (
+        <span key={m.t} className="tr-fire" style={{ left: `${X(m.t)}%`, top: `${Y(m.p)}%` }}>
+          <em>swapped to SAFE</em>
+        </span>
+      ))}
+      {median !== null && <i className={`tr-pen${median < line ? ' below' : ''}`} style={{ top: `${Y(median)}%` }} />}
+      <span className="tr-name">Last 3 minutes</span>
+    </div>
   );
 }

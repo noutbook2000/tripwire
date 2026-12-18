@@ -193,13 +193,20 @@ h1, h2, h3, p { margin: 0; }
 a.purse:hover { color: var(--ink); }
 .lab-state { grid-column: 1; grid-row: 2; max-width: none; margin: 0; display: flex; flex-direction: column; justify-content: center; padding-bottom: 8vh; }
 .steps { list-style: none; margin: 0 0 clamp(28px, 6vh, 64px); padding: 0; display: flex; align-items: center; font-size: 15px; color: var(--ink-2); }
-.steps li { display: flex; align-items: center; gap: 9px; transition: color .4s; }
-.steps li + li::before { content: ''; width: clamp(28px, 3.4vw, 56px); height: 1px; margin: 0 16px; background: var(--ghost); transition: background .6s, box-shadow .6s; }
+@property --fill { syntax: '<number>'; inherits: true; initial-value: 0; }
+.steps li { display: flex; align-items: center; gap: 9px; transition: color .4s, --fill 1.2s var(--ease); }
+.steps li + li::before { content: ''; width: clamp(28px, 3.4vw, 56px); height: 2px; margin: 0 16px; border-radius: 2px; background: linear-gradient(90deg, var(--wire) calc(var(--fill) * 100%), var(--ghost) 0); transition: box-shadow .6s; }
 .steps b { font: italic 400 24px/1 var(--serif); color: var(--ink-2); transition: color .4s; }
 .steps li.done, .steps li.now { color: var(--ink); }
 .steps li.done b { color: var(--ink); }
 .steps li.now b { color: var(--wire); text-shadow: 0 0 18px var(--wire-glow); }
-.steps li.done + li::before { background: var(--wire); box-shadow: 0 0 8px var(--wire-glow); }
+.steps li.done + li::before { box-shadow: 0 0 8px var(--wire-glow); }
+
+/* the wait before it fires: a fuse that burns down */
+.fuse { position: relative; height: 2px; margin-top: 22px; max-width: 360px; border-radius: 2px; background: var(--ghost); }
+.fuse i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--amber); box-shadow: 0 0 12px rgba(242, 169, 59, .7); transition: width 1s linear; }
+.fuse i::after { content: ''; position: absolute; right: -5px; top: 50%; width: 10px; height: 10px; border-radius: 50%; background: #fff6e0; box-shadow: 0 0 14px 5px rgba(242, 169, 59, .85); transform: translateY(-50%); animation: spark .18s steps(2) infinite; }
+@keyframes spark { 50% { transform: translateY(-50%) scale(.6); opacity: .7; } }
 .read .sym { display: block; font: 500 15px/1 var(--sans); color: var(--ink-2); margin-bottom: 10px; }
 .big-num { display: block; font: 400 clamp(84px, 10vw, 168px)/.82 var(--serif); letter-spacing: -.03em; transition: color .5s, text-shadow .5s; }
 .big-num.below { color: var(--wire); text-shadow: 0 0 60px rgba(255, 59, 31, .35); }
@@ -215,11 +222,30 @@ a.purse:hover { color: var(--ink); }
 .acts { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; }
 .acts .btn { min-width: 250px; }
 
-.inst { grid-column: 2; grid-row: 2; display: flex; padding: 12px var(--pad) 56px 0; min-height: 0; }
-.faders { position: relative; flex: 1; user-select: none; -webkit-user-select: none; }
+.inst { grid-column: 2; grid-row: 2; display: flex; padding: 12px var(--pad) 56px 0; min-height: 0; container: inst / inline-size; }
+.faders { --split: 0px; position: relative; flex: 1; user-select: none; -webkit-user-select: none; }
+/* the chart: the trusted price over the last minutes, flowing into the feeds */
+.f-trace { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: var(--split); z-index: 1; pointer-events: none; }
+.f-trace svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.f-trace path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.tr-line { stroke: var(--ink); stroke-width: 2; }
+.tr-armed { stroke: var(--amber); stroke-width: 3; filter: drop-shadow(0 0 6px rgba(242, 169, 59, .7)); }
+.tr-before { stroke: rgba(242, 240, 234, .3); stroke-width: 1.5; stroke-dasharray: 3 7; }
+.tr-pen { position: absolute; left: 100%; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%); transition: top .9s var(--ease), background .4s; }
+.tr-pen::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid currentColor; color: var(--ink); opacity: 0; animation: pen 2s ease-out infinite; }
+.tr-pen.below { background: var(--wire); box-shadow: 0 0 18px var(--wire-glow); }
+.tr-pen.below::after { color: var(--wire); }
+@keyframes pen { 0% { opacity: .7; transform: scale(.5); } 100% { opacity: 0; transform: scale(1.6); } }
+.tr-fire { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--wire); box-shadow: 0 0 24px 4px var(--wire-glow); transform: translate(-50%, -50%); }
+.tr-fire em { position: absolute; left: 50%; top: calc(100% + 12px); transform: translateX(-50%); white-space: nowrap; font: italic 400 20px/1 var(--serif); color: var(--wire-hi); }
+.tr-name { position: absolute; left: 0; bottom: -14px; transform: translateY(100%); white-space: nowrap; font: 500 14px/1 var(--sans); color: var(--ink-2); }
+@container inst (min-width: 720px) {
+  .faders { --split: 36%; }
+  .f-trace { display: block; }
+}
 .f-peg { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--ghost); }
 .f-peg span { position: absolute; left: 0; top: -24px; font-size: 15px; color: var(--ink-2); }
-.f-tracks { position: absolute; inset: 0 150px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); z-index: 3; }
+.f-tracks { position: absolute; inset: 0 150px 0 var(--split); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); z-index: 3; }
 .track { position: relative; outline: none; touch-action: none; }
 .track.can { cursor: ns-resize; }
 .t-rail { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: linear-gradient(transparent, rgba(242, 240, 234, .26) 10%, rgba(242, 240, 234, .26) 90%, transparent); }
@@ -227,8 +253,8 @@ a.purse:hover { color: var(--ink); }
 .track:focus-visible .t-rail { background: var(--wire); }
 .knob { position: absolute; left: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; pointer-events: none; transition: top .9s var(--ease); }
 .knob b { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--bg); font: 600 16px/1 var(--sans); transition: background .4s, color .4s, box-shadow .4s; }
-.knob span { position: absolute; left: calc(100% + 8px); padding: 5px 7px; border-radius: 6px; background: var(--bg); white-space: nowrap; font: 500 16px/1 var(--sans); font-variant-numeric: tabular-nums; }
-.knob span em { margin-left: 8px; font: italic 400 18px/1 var(--serif); color: var(--ink-2); }
+.knob span { position: absolute; left: calc(100% + 6px); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 5px 7px; border-radius: 6px; background: var(--bg); white-space: nowrap; font: 500 16px/1 var(--sans); font-variant-numeric: tabular-nums; }
+.knob span em { font: italic 400 17px/1 var(--serif); color: var(--ink-2); }
 .knob.below b { background: var(--wire); color: #fff; box-shadow: 0 0 26px var(--wire-glow); }
 .knob.below span { color: var(--wire-hi); }
 .knob.Outlier b { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--ink-2); }
@@ -242,8 +268,10 @@ a.purse:hover { color: var(--ink); }
 .f-wire { position: absolute; left: 0; right: 0; transform: translateY(-50%); z-index: 2; pointer-events: none; transition: top .5s var(--ease); }
 .f-wire .wire-tag { right: 0; }
 /* the price Tripwire trusts: the middle of the three feeds, as a line of its own */
-.f-price { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--ink); transform: translateY(-1px); z-index: 2; pointer-events: none; transition: top .9s var(--ease); }
+.f-price { position: absolute; left: var(--split); right: 0; height: 0; border-top: 2px solid var(--ink); transform: translateY(-1px); z-index: 2; pointer-events: none; transition: top .9s var(--ease); }
 .f-price .f-tag { position: absolute; right: 0; bottom: 12px; color: var(--ink); }
+/* under your line the price tag hangs below its own line, clear of your line's tag */
+.f-price.below .f-tag { bottom: auto; top: 12px; }
 .f-tag { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; font: 500 20px/1 var(--sans); font-variant-numeric: tabular-nums; }
 .f-tag em, .f-wire .wire-tag.f-tag em { margin: 0; font: 400 14px/1 var(--sans); color: var(--ink-2); font-style: normal; }
 .f-wire.can { z-index: 4; }
@@ -310,10 +338,11 @@ a.purse:hover { color: var(--ink); }
   .f-tracks { inset: 0 100px 0 0; }
   .f-tag { font-size: 17px; gap: 4px; }
   .f-tag em, .f-wire .wire-tag.f-tag em { font-size: 12px; }
-  .knob span em { font-size: 15px; margin-left: 5px; }
+  .knob span em { font-size: 15px; }
   .t-name { bottom: -6px; font-size: 12px; }
   .knob b { width: 34px; height: 34px; font-size: 14px; }
-  .knob span { left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); font-size: 14px; }
+  .knob span { left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); align-items: center; gap: 3px; font-size: 14px; }
+  .fuse { order: 2; margin: 12px var(--pad) 0; }
   .acts { order: 5; padding-top: 10px; padding-bottom: 22px; gap: 10px 22px; }
   .acts .btn { width: 100%; min-width: 0; height: 60px; }
 }
