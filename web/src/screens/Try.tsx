@@ -311,6 +311,15 @@ export function Try() {
     },
   };
   const moved = FEED_NAMES.filter((_, i) => pending[i] !== null);
+  // the feeds are shared: someone may have left them crashed or apart before you came
+  const leftOff =
+    (phase === 'start' || phase === 'ready') &&
+    !!market?.readings.some((r) => tag<string>(r.status) !== 'Missing' && Math.abs(fromP14(r.price) - 1) >= 0.0005);
+  const before = leftOff
+    ? median === null
+      ? 'Someone left the three feeds far apart, so there’s no price right now. Starting puts them back at 1.000. '
+      : `Someone left DUSD at ${median.toFixed(3)}. Starting puts all three feeds back at 1.000. `
+    : '';
   const c =
     moved.length && !work
       ? {
@@ -320,7 +329,7 @@ export function Try() {
               ? `You moved feed ${moved[0]} to ${pending[FEED_NAMES.indexOf(moved[0])]!.toFixed(3)}. It counts once you send it.`
               : `You moved feeds ${moved.join(' and ')}. They count once you send them.`,
         }
-      : copy[phase];
+      : { ...copy[phase], text: before + copy[phase].text };
 
   let primary: { label: string; onClick?: () => void; off?: boolean };
   let secondary: { label: string; onClick: () => void } | null = null;
