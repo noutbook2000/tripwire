@@ -79,6 +79,16 @@ export function feedPrices(token: string): Promise<FeedPrice[]> {
   );
 }
 
+/** Whether the account exists on testnet (a new Freighter account has to be funded first). Null when unsure. */
+export async function accountExists(address: string): Promise<boolean | null> {
+  try {
+    await testnet.server.getAccount(address);
+    return true;
+  } catch (e) {
+    return /not found|404/i.test(String((e as Error)?.message ?? e)) ? false : null;
+  }
+}
+
 export async function latestLedger(): Promise<number> {
   return (await testnet.server.getLatestLedger()).sequence;
 }
@@ -216,6 +226,7 @@ export function explain(e: unknown, context: 'tripwire' | 'faucet' | 'feed' = 't
     return first.length > 180 ? `${first.slice(0, 180)}…` : first;
   }
   const m = (e as Error)?.message ?? String(e);
-  if (/User declined|rejected/i.test(m)) return 'Signing was cancelled.';
+  if (/declined|rejected|denied/i.test(m)) return 'Signing was cancelled.';
+  if (/Account not found/i.test(m)) return 'This account has no testnet XLM yet. Fund it first.';
   return m.length > 200 ? `${m.slice(0, 200)}…` : m;
 }

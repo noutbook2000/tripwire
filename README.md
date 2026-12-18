@@ -7,8 +7,9 @@ If one of them loses its peg, Tripwire swaps it for a coin you trust, at a price
 against several independent oracles. No custody, no bot you have to run, no one who can
 change your rules after you set them.
 
-**Live:** https://tripwire-phi-three.vercel.app (mainnet peg monitor, and a testnet lab where you
-can break a peg yourself: no wallet or install needed).
+**Live:** https://tripwire-phi-three.vercel.app: a mainnet peg monitor, a testnet demo where you
+break a peg yourself (no wallet or install needed), and *Your guards*, where you guard coins in
+your own wallet (Freighter on testnet, or a test wallet made in the browser).
 
 Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can
 break. When USDC fell to about $0.88 in March 2023, most holders found out hours later. Tripwire
@@ -25,23 +26,28 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    to see the feeds behind it.
 2. **Click *Break a peg*, then *Start*** (about 20 seconds). The page makes a throwaway testnet
    account, takes 1,000 DUSD from the faucet and creates a guard at $0.970.
-3. **Click *Fake a crash*** (optional). One of the three feeds now says $0.40. The median ignores
-   it and nothing fires. *Calm it* puts it back.
+3. **Click *Make one feed lie*** (optional). One of the three feeds now says $0.40. The median
+   ignores it and nothing fires. *Calm it* puts it back.
 4. **Click *Crash the price*** (under a minute). Two feeds drop to $0.93: the guard arms, waits
    out its 30-second window and fires through the real Soroswap pool. *See it on chain* opens
    the swap on stellar.expert.
+5. **Open *Your guards*** to use your own wallet: *Connect Freighter* (switched to Testnet), or
+   *Use a test wallet instead*. Take 1,000 test DUSD, set your own line, amount, waiting time,
+   slippage, keeper tip and expiry, and sign once. The page shows each guard's state, where the
+   price sits against your line, what you would get if it fired now (the contract's `preview`),
+   and lets you run the keeper yourself or cancel.
 
 Each promise on the site, and where to check it:
 
 | Claim | Check |
 | --- | --- |
 | Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ea6ed83d…](https://stellar.expert/explorer/testnet/tx/ea6ed83d7669469c5906901f2b3551db6864827e998ecdbbfd0b3f292f88f7e7)); coins move inside the firing transaction ([99b11f6a…](https://stellar.expert/explorer/testnet/tx/99b11f6a31b43ebd634f627ce9fd08d941b4a76fd5e393e6ecd865f1c088d2ac)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`. |
-| One lying oracle can't set it off | *Fake a crash* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
+| One lying oracle can't set it off | *Make one feed lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
 | No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) pokes every live guard around the clock in public; see [The keeper](#the-keeper). |
 
-All 31 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
+All 32 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
 
 ## How it works
 
@@ -96,19 +102,31 @@ with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
 
 ## The web app
 
-`web/` is a small React app with two pages.
+`web/` is a small React app with three pages.
 
 - **Home**: live prices of USDC, PYUSD, USDT0, USDe and EURC, read straight from the RedStone
   and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet, no fees),
   with the contract's own rule: stale, missing and outlying feeds are dropped and the median of
   the rest decides. Hover a price to see its sources.
-- **Testnet lab** (`#/try`): one screen, one button. *Start* makes a throwaway test wallet, takes
+- **Testnet demo** (`#/try`): one screen, one button. *Start* makes a throwaway test wallet, takes
   1,000 DUSD from the faucet and guards it at your line (drag the red line to move it).
   *Crash the price* drops two of the three open feeds; the page acts as a keeper while it is open
   (the [keeper](#the-keeper) runs anyway), so you watch the
-  guard arm, wait out its 30-second window and fire through the real Soroswap pool. *Fake a crash*
-  moves only one feed, which the median ignores. *Run it again* swaps the SAFE back to DUSD
-  through the same pool and starts over. You can also drag any feed yourself.
+  guard arm, wait out its 30-second window and fire through the real Soroswap pool. *Make one
+  feed lie* moves only one feed, which the median ignores. *Run it again* swaps the SAFE back to
+  DUSD through the same pool and starts over. You can also drag any feed yourself.
+- **Your guards** (`#/guards`): the app itself, with your own wallet. Connect
+  [Freighter](https://www.freighter.app) on Testnet (it signs every transaction; the page never
+  sees a key), or use a test wallet kept in this browser. Then:
+  - your DUSD, SAFE and a faucet button (1,000 DUSD an hour);
+  - *Draw a line*: trigger from $0.900 to $0.995, how much to move, how long the price must stay
+    under the line (30 s, 2 min, 10 min), and under *More settings* the slippage limit, the
+    keeper tip and when the guard expires. One signature creates the guard and its allowance;
+  - each live guard: *Watching*, *Under the line*, *Armed* with a countdown, or *Unsure* when the
+    feeds disagree; the price against your line; what you would get if it fired now; *Run the
+    keeper now* and *Cancel*;
+  - past guards with what they swapped, and *Live on testnet*: the contract's recent events,
+    yours marked.
 
 The hosted copy is built by Vercel from the repository root (`vercel.json`) on every push to
 `main`. To run it locally, see [How to run](#how-to-run).
@@ -141,7 +159,7 @@ contracts already deployed on testnet ([`deployments/testnet.json`](deployments/
 
 | To | You need | Run |
 | --- | --- | --- |
-| start the demo (home page and lab) | Node 22.12+ | `cd web && npm ci && npm run dev` |
+| start the web app (home, demo, your guards) | Node 22.12+ | `cd web && npm ci && npm run dev` |
 | run the contract tests | Rust | `cargo test` |
 | build the contracts | Rust with `wasm32v1-none`, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30 | `stellar contract build` |
 | run the keeper | Node 20+ | `cd keeper && npm ci && node keeper.mjs` |
@@ -156,13 +174,14 @@ npm run dev        # http://localhost:5173, the same site as the live link
 npm run build      # static site in web/dist
 ```
 
-Open `http://localhost:5173/#/try` for the lab and follow [Check it in two minutes](#check-it-in-two-minutes).
-The throwaway wallet is kept in the browser's local storage, per site.
+Open `http://localhost:5173/#/try` for the demo and follow [Check it in two minutes](#check-it-in-two-minutes),
+or `http://localhost:5173/#/guards` for your own guards. The test wallet is kept in the
+browser's local storage, per site; Freighter must be set to Testnet.
 
 ### Contracts
 
 ```bash
-cargo test                              # 31 unit tests: tripwire, demo-oracle, demo-token
+cargo test                              # 32 unit tests: tripwire, demo-oracle, demo-token
 stellar contract build                  # wasm in target/wasm32v1-none/release/
 ```
 
@@ -193,8 +212,12 @@ stellar keys generate tw-admin  --network testnet --fund
 stellar keys generate tw-holder --network testnet --fund
 stellar keys generate tw-keeper --network testnet --fund
 scripts/deploy-testnet.sh               # builds and deploys your own copy; writes deployments/testnet.json
-scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired
+scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired → cancel
 ```
+
+`scripts/deploy-tripwire.sh` deploys only a new Tripwire contract onto the demo coins, feeds and
+pool already in `deployments/testnet.json`. Tripwire has no upgrade function, on purpose (nobody
+can change the rules under a live guard), so a fix to it ships as a new contract.
 
 `deploy-testnet.sh` overwrites `deployments/testnet.json`, so the web app and the keeper then use
 your copy (restart `npm run dev`). `git checkout deployments/testnet.json` goes back to the shared
@@ -206,10 +229,11 @@ one.
 contracts/tripwire      the guard: markets, guards, health, poke, fire
 contracts/demo-oracle   open SEP-40 feed for the demo
 contracts/demo-token    SEP-41 token with a public faucet for the demo
-scripts/                deploy-testnet.sh, e2e-testnet.sh
+scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
-web/                    monitor and testnet lab (React, Vite, stellar-sdk)
+web/                    monitor, testnet demo, your guards (React, Vite, stellar-sdk, Freighter)
 keeper/                 pokes every live guard; run by .github/workflows/keeper.yml
+AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```
 
 ## License

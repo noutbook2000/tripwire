@@ -2,8 +2,15 @@ import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Nav } from './components/Chrome';
 import { Home } from './screens/Home';
 import { Try } from './screens/Try';
+import { Guards } from './screens/Guards';
 
-const routeOf = (h: string) => (h.startsWith('#/try') ? 'try' : 'home');
+type Route = 'home' | 'try' | 'guards';
+const routeOf = (h: string): Route => (h.startsWith('#/try') ? 'try' : h.startsWith('#/guards') ? 'guards' : 'home');
+const TITLES: Record<Route, string> = {
+  home: 'Tripwire · depeg guard for Stellar stablecoins',
+  try: 'Tripwire · testnet demo',
+  guards: 'Tripwire · your guards',
+};
 
 export function App() {
   const [route, setRoute] = useState(() => routeOf(location.hash));
@@ -20,12 +27,12 @@ export function App() {
     return () => window.removeEventListener('hashchange', on);
   }, []);
   useEffect(() => {
-    document.title = route === 'try' ? 'Tripwire · testnet demo' : 'Tripwire · depeg guard for Stellar stablecoins';
+    document.title = TITLES[route];
   }, [route]);
   return (
     <>
-      {route !== 'try' && <Nav />}
-      <Boundary key={route}>{route === 'try' ? <Try /> : <Home />}</Boundary>
+      {route === 'home' && <Nav />}
+      <Boundary key={route}>{route === 'try' ? <Try /> : route === 'guards' ? <Guards /> : <Home />}</Boundary>
     </>
   );
 }

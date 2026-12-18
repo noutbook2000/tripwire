@@ -2,6 +2,7 @@
 # End-to-end run on testnet against deployments/testnet.json and the real Soroswap pool:
 # a holder takes DUSD from the faucet and creates a guard; two of the three feeds drop to
 # $0.93; a keeper pokes (armed), waits out the confirmation window, pokes again (fired).
+# Then the holder draws a second guard and cancels it, and the allowance goes back to zero.
 #
 # Usage: scripts/e2e-testnet.sh [holder] [keeper]   (defaults: tw-holder, tw-keeper)
 set -euo pipefail
@@ -66,4 +67,14 @@ echo "keeper: SAFE $(bal $SAFE $K)"
 
 say "reset feeds to 1.00"
 for F in $FA $FB $FC; do setp $F $DUSD 100000000000000; done
+
+say "holder draws a second guard on the rest, then cancels it"
+P2=${P/\"cap\":\"5000000000\"/\"cap\":\"2000000000\"}
+ID2=$(as "$HOLDER" $TW -- create_guard --owner "$H" --p "$P2" | tr -d '"')
+echo "guard #$ID2, allowance $(as "$HOLDER" $DUSD --send=no -- allowance --from "$H" --spender "$TW" | tr -d '"')"
+as "$HOLDER" $TW -- cancel_guard --id "$ID2"
+as "$HOLDER" $TW --send=no -- guard --id "$ID2" | python3 -c 'import json,sys; print("state", json.load(sys.stdin)["state"])'
+A=$(as "$HOLDER" $DUSD --send=no -- allowance --from "$H" --spender "$TW" | tr -d '"')
+echo "allowance after cancel: $A"
+[ "$A" = "0" ] || { echo "allowance not revoked"; exit 1; }
 echo "E2E OK"

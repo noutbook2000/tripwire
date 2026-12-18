@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 export function Logo({ size = 22 }: { size?: number }) {
   return (
@@ -17,10 +17,34 @@ export function Nav() {
           <Logo />
           Tripwire
         </a>
-        <a className="nav-go" href="#/try">
-          Try it <span>→</span>
-        </a>
+        <nav className="nav-links">
+          <a href="#/guards">Your guards</a>
+          <a className="nav-go" href="#/try">
+            Try it <span>→</span>
+          </a>
+        </nav>
       </div>
+    </header>
+  );
+}
+
+/** The bar on the app pages: home, the two places you can go, and what the page adds on the right. */
+export function AppBar({ here, children }: { here: 'try' | 'guards'; children?: ReactNode }) {
+  return (
+    <header className="lab-bar app-bar wrap">
+      <a className="brand" href="#/">
+        <Logo />
+        Tripwire
+      </a>
+      <nav className="app-nav">
+        <a href="#/try" className={here === 'try' ? 'on' : undefined} aria-current={here === 'try' ? 'page' : undefined}>
+          Demo
+        </a>
+        <a href="#/guards" className={here === 'guards' ? 'on' : undefined} aria-current={here === 'guards' ? 'page' : undefined}>
+          Your guards
+        </a>
+      </nav>
+      {children}
     </header>
   );
 }

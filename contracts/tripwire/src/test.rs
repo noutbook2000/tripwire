@@ -510,6 +510,33 @@ fn cancel_revokes_the_allowance() {
     fx.guard();
 }
 
+/// The owner signs the cancel (and the revoke inside it) when the wallet prepares the
+/// transaction; the network runs it a few ledgers later. What was signed must still match.
+#[test]
+fn cancel_signed_earlier_still_lands_ledgers_later() {
+    let fx = Fx::new();
+    let id = fx.guard();
+    let expiration = fx.params().expiration_ledger;
+    fx.env.mock_auths(&[MockAuth {
+        address: &fx.owner,
+        invoke: &MockAuthInvoke {
+            contract: &fx.tw_id,
+            fn_name: "cancel_guard",
+            args: (id,).into_val(&fx.env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &fx.watch,
+                fn_name: "approve",
+                args: (fx.owner.clone(), fx.tw_id.clone(), 0i128, expiration).into_val(&fx.env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+    fx.advance(10); // two ledgers pass between signing and running
+    fx.tw.cancel_guard(&id);
+    assert_eq!(fx.tw.guard(&id).state, GuardState::Cancelled);
+    assert_eq!(TokenClient::new(&fx.env, &fx.watch).allowance(&fx.owner, &fx.tw_id), 0);
+}
+
 #[test]
 fn expired_guard_is_not_live() {
     let fx = Fx::new();

@@ -564,7 +564,10 @@ impl Tripwire {
             .persistent()
             .remove(&Key::Live(g.owner.clone(), g.watch.clone()));
         let me = env.current_contract_address();
-        token::Client::new(&env, &g.watch).approve(&g.owner, &me, &0, &env.ledger().sequence());
+        // Revoke with arguments fixed when the guard was made: the owner signs this nested call
+        // while the wallet prepares the transaction, and the network runs it a few ledgers later.
+        // An argument taken from the current ledger would no longer match what was signed.
+        token::Client::new(&env, &g.watch).approve(&g.owner, &me, &0, &g.expiration_ledger);
         GuardCancelled { id }.publish(&env);
     }
 

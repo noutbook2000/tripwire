@@ -25,7 +25,7 @@ import {
 } from '../lib/tripwire';
 import type { Sent } from '../lib/soroban';
 import { createTestWallet, savedTestWallet, type Wallet } from '../lib/wallet';
-import { Logo, Toast } from '../components/Chrome';
+import { AppBar, Toast } from '../components/Chrome';
 import { Wire } from '../components/Wire';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
@@ -393,19 +393,15 @@ export function Try() {
 
   return (
     <main className={`lab phase-${phase}`}>
-      <header className="lab-bar wrap">
-        <a className="brand" href="#/">
-          <Logo />
-          Tripwire
-        </a>
+      <AppBar here="try">
         {wallet && bal ? (
           <a className="purse" href={`${TESTNET.explorer}/account/${wallet.address}`} target="_blank" rel="noreferrer">
-            {amount(bal.dusd, 0)} DUSD · {amount(bal.safe, 0)} SAFE
+            {amount(bal.dusd, 0)} DUSD<span className="purse-more"> · {amount(bal.safe, 0)} SAFE</span>
           </a>
         ) : (
           <span className="purse">Stellar testnet</span>
         )}
-      </header>
+      </AppBar>
 
       <section className="lab-state wrap">
         <ol className="steps" aria-label="Steps">

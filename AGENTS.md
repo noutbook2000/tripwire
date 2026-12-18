@@ -1,0 +1,67 @@
+# AGENTS.md
+
+Working notes for anyone, person or tool, who builds, tests or changes this repository. The
+README explains the product; this file says how the code fits together and how to check a change.
+
+## Commands
+
+| What | Where | Command |
+| --- | --- | --- |
+| contract tests (32) | repo root | `cargo test` |
+| contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
+| web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
+| web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
+| keeper, one pass | `keeper/` | `npm ci && node keeper.mjs` |
+| end-to-end on testnet | repo root | `scripts/e2e-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, the wasm build and a
+clean web build on every push. A change is done when all three pass.
+
+## Layout
+
+```
+contracts/tripwire/src/lib.rs    the guard contract: markets, guards, health, poke, fire
+contracts/tripwire/src/test.rs   its tests, with a mock router that has Soroswap's auth flow
+contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for the demo
+contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
+deployments/testnet.json         every testnet address; the web app and the keeper import it
+scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh
+keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it every 5 min
+web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
+web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
+web/src/lib/wallet.ts            Freighter and the browser test wallet, behind one Signer
+web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation
+web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards)
+web/src/components/Wire.tsx      the red string drawn across the pages
+```
+
+## The contract in one page
+
+- `create_guard(owner, p)`: one owner signature stores the guard and sets a capped, expiring
+  SEP-41 allowance on the watched coin. One live guard per owner and coin (`GuardExists`).
+- `poke(id, keeper)`: anyone. Healthy, Unsure, Armed, Waiting, Disarmed or Fired. Firing does
+  `transfer_from`, then the Soroswap swap with `to` = Tripwire (its nested transfer is
+  pre-authorized with `authorize_as_current_contract`, which covers only the next call), then
+  pays the owner and the keeper's tip.
+- `cancel_guard(id)`: owner only; sets the allowance back to zero.
+- `preview(id)`, `health(token)`, `guards_of(owner)`: read-only, used by the site and the keeper.
+- Prices: the median of a guard's SEP-40 feeds after dropping stale, missing and outlying ones,
+  with a quorum. Values are scaled to 14 decimals.
+- Error codes are the `Error` enum in `lib.rs` (1 `UnknownMarket` … 15 `SwapShort`);
+  `explain()` in `web/src/lib/tripwire.ts` turns them into sentences.
+
+## Rules that are easy to break
+
+- **Testnet only.** Nothing here writes to mainnet; mainnet is only read, by simulation. Never put
+  a mainnet key in `KEEPER_SECRET` or anywhere else.
+- **No upgrade function, on purpose.** Nobody can change the rules under a live guard. A
+  contract fix ships as a new contract: `scripts/deploy-tripwire.sh` deploys it onto the existing
+  demo coins, feeds and pool and rewrites `deployments/testnet.json`.
+- **Nested calls an owner signs must not depend on the ledger.** The wallet signs the whole call
+  tree when it prepares the transaction; the network runs it a few ledgers later. An argument
+  read from `env.ledger()` inside such a call no longer matches and the transaction fails
+  (test `cancel_signed_earlier_still_lands_ledgers_later`).
+- **The demo feeds are shared.** Anyone can move them and everyone on the demo sees it. Scripts
+  that move them put them back to $1.00.
+- **No secrets in the repository.** No `.env` is needed to run anything. The keeper funds a fresh
+  testnet account through Friendbot when `KEEPER_SECRET` is not set.

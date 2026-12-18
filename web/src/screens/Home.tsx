@@ -144,9 +144,14 @@ function Hero({ board }: { board: Board | null }) {
         <h1>
           If a dollar falls through the line, <em>you’re out.</em>
         </h1>
-        <a className="btn" href="#/try">
-          Break a peg <span>→</span>
-        </a>
+        <div className="home-acts">
+          <a className="btn" href="#/try">
+            Break a peg <span>→</span>
+          </a>
+          <a className="btn-text" href="#/guards">
+            Guard your own coins
+          </a>
+        </div>
       </div>
     </section>
   );
@@ -423,9 +428,14 @@ function End() {
         <p>
           Crash a test dollar yourself and watch Tripwire get you out. <span>Free, on Stellar testnet. No wallet needed.</span>
         </p>
-        <a className="btn" href="#/try">
-          Try the demo <span>→</span>
-        </a>
+        <div className="home-acts">
+          <a className="btn" href="#/try">
+            Try the demo <span>→</span>
+          </a>
+          <a className="btn-text" href="#/guards">
+            Guard your own coins
+          </a>
+        </div>
       </div>
       <footer className="end-foot wrap">
         <a href={REPO} target="_blank" rel="noreferrer">
