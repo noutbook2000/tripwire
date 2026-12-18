@@ -17,7 +17,7 @@ stablecoins and can't watch them around the clock.
 
 ## Check it in two minutes
 
-Nothing to install and no wallet of your own.
+Nothing to install and no wallet of your own. To run it on your machine, see [How to run](#how-to-run).
 
 1. **Open [the site](https://tripwire-phi-three.vercel.app).** The prices are live from Stellar
    **mainnet**: the page simulates calls to the RedStone and Reflector oracle contracts and applies
@@ -110,15 +110,8 @@ with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
   moves only one feed, which the median ignores. *Run it again* swaps the SAFE back to DUSD
   through the same pool and starts over. You can also drag any feed yourself.
 
-```bash
-cd web
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # static site in web/dist
-```
-
-Requires Node 22.12+. Addresses come from `web/src/lib/config.ts`. The hosted copy is built by
-Vercel from the repository root (`vercel.json`) on every push to `main`.
+The hosted copy is built by Vercel from the repository root (`vercel.json`) on every push to
+`main`. To run it locally, see [How to run](#how-to-run).
 
 ## The keeper
 
@@ -132,13 +125,6 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
 - [GitHub Actions](.github/workflows/keeper.yml) runs it around the clock: a new run every five
   minutes, each watching for four and a half, so guards fire with the site closed.
 
-```bash
-cd keeper
-npm ci
-node keeper.mjs            # one pass over all guards
-node keeper.mjs --for 270  # keep watching for 270 seconds
-```
-
 A recorded run with no page open (Dec 18, 2026): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
 [5611dc3f…](https://stellar.expert/explorer/testnet/tx/5611dc3faa397db2e1153ea70abb8b4204cce487d7a05369b4d02543dfec4ada)) and fired both
@@ -147,9 +133,33 @@ after their 30-second window ([04653289…](https://stellar.expert/explorer/test
 left armed, because its owner had no DUSD left to move; when the feeds came back to $1.00 the
 keeper disarmed it ([37ecda60…](https://stellar.expert/explorer/testnet/tx/37ecda605607b0eb2d23f54cfdc9b70ba193aee8015d5e417530fe8cf72d0910)).
 
-## How to run the contracts
+## How to run
 
-Requirements: Rust with the `wasm32v1-none` target, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.
+No secrets and no `.env` file: everything talks to the public Stellar testnet RPC, and the home
+page also reads public mainnet RPCs (read-only). By default the web app and the keeper use the
+contracts already deployed on testnet ([`deployments/testnet.json`](deployments/testnet.json)).
+
+| To | You need | Run |
+| --- | --- | --- |
+| start the demo (home page and lab) | Node 22.12+ | `cd web && npm ci && npm run dev` |
+| run the contract tests | Rust | `cargo test` |
+| build the contracts | Rust with `wasm32v1-none`, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30 | `stellar contract build` |
+| run the keeper | Node 20+ | `cd keeper && npm ci && node keeper.mjs` |
+| deploy your own copy | Rust, Stellar CLI 30, Python 3 | see [Your own deployment](#your-own-deployment) |
+
+### Demo
+
+```bash
+cd web
+npm ci
+npm run dev        # http://localhost:5173, the same site as the live link
+npm run build      # static site in web/dist
+```
+
+Open `http://localhost:5173/#/try` for the lab and follow [Check it in two minutes](#check-it-in-two-minutes).
+The throwaway wallet is kept in the browser's local storage, per site.
+
+### Contracts
 
 ```bash
 cargo test                              # 31 unit tests: tripwire, demo-oracle, demo-token
@@ -160,15 +170,35 @@ The same two commands and the web build run on every push ([`ci.yml`](.github/wo
 soroban-sdk 30 builds wasm only through the Stellar CLI, so plain `cargo build` for the wasm
 target stops with a message saying so.
 
-Run the whole flow on testnet yourself:
+### Keeper
+
+```bash
+cd keeper
+npm ci
+node keeper.mjs            # one pass over all guards
+node keeper.mjs --for 270  # keep watching for 270 seconds
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KEEPER_SECRET` | not set | testnet secret key to sign with; if not set, the keeper makes a fresh account and has Friendbot fund it |
+| `TRIPWIRE_RPC` | the RPC in `deployments/testnet.json` | Soroban RPC to use |
+
+Both are optional. Never use a mainnet key here.
+
+### Your own deployment
 
 ```bash
 stellar keys generate tw-admin  --network testnet --fund
 stellar keys generate tw-holder --network testnet --fund
 stellar keys generate tw-keeper --network testnet --fund
-scripts/deploy-testnet.sh               # your own copy of everything; writes deployments/testnet.json
+scripts/deploy-testnet.sh               # builds and deploys your own copy; writes deployments/testnet.json
 scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired
 ```
+
+`deploy-testnet.sh` overwrites `deployments/testnet.json`, so the web app and the keeper then use
+your copy (restart `npm run dev`). `git checkout deployments/testnet.json` goes back to the shared
+one.
 
 ## Repository
 
