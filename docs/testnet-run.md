@@ -21,7 +21,9 @@ Soroswap testnet router, December 18, 2026 (UTC), on Tripwire
 After the run the holder had 1,000 DUSD (the uncapped rest) and Tripwire held nothing. The demo
 pool is not repriced by the demo feeds: every demo fire sells DUSD into it, so by this run it
 paid less than the oracle fair value (454.55 against 465.00), still above the 3% floor (451.05).
-A pool quote under the floor would revert the swap and leave the guard armed.
+A pool quote under the floor would revert the swap and leave the guard armed. Since this run the
+keeper tends the demo pool: when a DUSD buys more than 1% away from one SAFE it swaps faucet
+coins back (`keeper/demo-pool.mjs`).
 
 The first run, on the first contract (Dec 17): guard created `ea6ed83d7669469c5906901f2b3551db6864827e998ecdbbfd0b3f292f88f7e7`,
 armed `41bb0eace73b4ae2b2ab57336c93bd3f4cb2d468a6eb2988de20317f48f5dac7`, fired

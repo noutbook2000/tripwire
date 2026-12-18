@@ -1,5 +1,6 @@
 # Runs the keeper around the clock on testnet, so guards fire even when nobody has the site open.
-# Each run watches for about four and a half minutes; a new run starts every five.
+# Each run watches for about four and a half minutes; a new run starts every five. It first puts
+# the demo's DUSD/SAFE pool back near one to one if demo fires have pushed it off (demo-pool.mjs).
 # No secrets: the keeper funds a fresh testnet account from Friendbot when it needs one.
 name: keeper
 
@@ -30,4 +31,4 @@ jobs:
           cache: npm
           cache-dependency-path: keeper/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: node keeper.mjs --for 270
+      - run: node keeper.mjs --for 270 --tend-demo-pool

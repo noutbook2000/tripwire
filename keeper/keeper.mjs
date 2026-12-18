@@ -6,68 +6,24 @@
 // when the price comes back, and fires the swap once the price has stayed below for the
 // guard's confirmation window. The contract pays the keeper a small tip out of each swap.
 //
-//   node keeper.mjs             one pass over all guards
-//   node keeper.mjs --for 270   keep watching for 270 seconds, one pass every 20 seconds
+//   node keeper.mjs                     one pass over all guards
+//   node keeper.mjs --for 270           keep watching for 270 seconds, one pass every 20 seconds
+//   node keeper.mjs --tend-demo-pool    first put the demo's DUSD/SAFE pool back near one to one
+//                                       (see demo-pool.mjs; GitHub Actions runs it this way)
 //
-// It signs with KEEPER_SECRET when that is set. Otherwise it makes a fresh testnet account and
-// has Friendbot fund it the first time there is something to send, so there is no key to keep.
+// Testnet access, and how the keeper gets an account without keeping a key, is in chain.mjs.
 
-import { readFileSync } from 'node:fs';
-import { Account, Address, Contract, Keypair, nativeToScVal, rpc, scValToNative, TransactionBuilder } from '@stellar/stellar-sdk';
+import { dep, EXPLORER, keeper, log, read, send, server, short as shortError, sv, tag } from './chain.mjs';
+import { tendDemoPool } from './demo-pool.mjs';
 
-const dep = JSON.parse(readFileSync(new URL('../deployments/testnet.json', import.meta.url), 'utf8'));
-const server = new rpc.Server(process.env.TRIPWIRE_RPC || dep.rpc);
-const PASSPHRASE = dep.passphrase;
 const TRIPWIRE = dep.tripwire;
-const FRIENDBOT = 'https://friendbot.stellar.org';
-const EXPLORER = 'https://stellar.expert/explorer/testnet';
 const EVERY_SECS = 20;
 const PAGE = 50;
 
 const argv = process.argv.slice(2);
 const forAt = argv.indexOf('--for');
 const RUN_FOR_SECS = forAt >= 0 ? Number(argv[forAt + 1]) || 0 : 0;
-
-const keeper = process.env.KEEPER_SECRET ? Keypair.fromSecret(process.env.KEEPER_SECRET) : Keypair.random();
-let funded = Boolean(process.env.KEEPER_SECRET);
-
-// ───────────── chain access ─────────────
-
-const u64 = (v) => nativeToScVal(BigInt(v), { type: 'u64' });
-const u32 = (v) => nativeToScVal(v, { type: 'u32' });
-const addr = (a) => Address.fromString(a).toScVal();
-/** Unit enum variants decode as ['Name']. */
-const tag = (v) => (Array.isArray(v) ? v[0] : v);
-
-function call(source, method, args) {
-  return new TransactionBuilder(source, { fee: '10000', networkPassphrase: PASSPHRASE })
-    .addOperation(new Contract(TRIPWIRE).call(method, ...args))
-    .setTimeout(120)
-    .build();
-}
-
-/** Simulates a call. The source account never has to exist for that. */
-async function read(method, args) {
-  const sim = await server.simulateTransaction(call(new Account(keeper.publicKey(), '0'), method, args));
-  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
-  return scValToNative(sim.result.retval);
-}
-
-async function send(method, args) {
-  if (!funded) {
-    const r = await fetch(`${FRIENDBOT}/?addr=${encodeURIComponent(keeper.publicKey())}`);
-    if (!r.ok) throw new Error(`Friendbot refused to fund the keeper (HTTP ${r.status})`);
-    funded = true;
-    log(`keeper ${keeper.publicKey()} funded by Friendbot`);
-  }
-  const tx = await server.prepareTransaction(call(await server.getAccount(keeper.publicKey()), method, args));
-  tx.sign(keeper);
-  const sent = await server.sendTransaction(tx);
-  if (sent.status !== 'PENDING') throw new Error(`the network answered ${sent.status}`);
-  const done = await server.pollTransaction(sent.hash, { attempts: 40, sleepStrategy: () => 1500 });
-  if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`tx ${sent.hash} ended ${done.status}`);
-  return sent.hash;
-}
+const TEND_POOL = argv.includes('--tend-demo-pool');
 
 // ───────────── one pass ─────────────
 
@@ -75,7 +31,7 @@ async function liveGuards() {
   const { sequence } = await server.getLatestLedger();
   const live = [];
   for (let start = 1n; ; ) {
-    const page = await read('guards', [u64(start), u32(PAGE)]);
+    const page = await read(TRIPWIRE, 'guards', [sv.u64(start), sv.u32(PAGE)]);
     for (const g of page) {
       const state = tag(g.state);
       if ((state === 'Watching' || state === 'Armed') && g.expiration_ledger > sequence) live.push(g);
@@ -95,7 +51,7 @@ async function pass() {
   let sent = 0;
   for (const g of guards) {
     const key = feedKey(g.watch_feed);
-    if (!healthBySet.has(key)) healthBySet.set(key, await read('guard_health', [u64(g.id)]));
+    if (!healthBySet.has(key)) healthBySet.set(key, await read(TRIPWIRE, 'guard_health', [sv.u64(g.id)]));
     const h = healthBySet.get(key);
     const state = tag(g.state);
     if (!h.ok) continue; // no quorum of fresh, agreeing feeds: poke would only answer Unsure
@@ -103,14 +59,14 @@ async function pass() {
 
     let verdict;
     try {
-      verdict = tag(await read('poke', [u64(g.id), addr(keeper.publicKey())]));
+      verdict = tag(await read(TRIPWIRE, 'poke', [sv.u64(g.id), sv.addr(keeper.publicKey())]));
     } catch (e) {
       once(`#${g.id} cannot fire yet: ${short(e)}`);
       continue;
     }
     if (verdict !== 'Armed' && verdict !== 'Disarmed' && verdict !== 'Fired') continue; // Waiting, Healthy, Unsure
     try {
-      const hash = await send('poke', [u64(g.id), addr(keeper.publicKey())]);
+      const hash = await send(TRIPWIRE, 'poke', [sv.u64(g.id), sv.addr(keeper.publicKey())]);
       log(`#${g.id} ${verdict.toLowerCase()}  ${EXPLORER}/tx/${hash}`);
       sent++;
     } catch (e) {
@@ -122,22 +78,13 @@ async function pass() {
 
 // ───────────── run ─────────────
 
-function log(msg) {
-  console.log(`${new Date().toISOString().slice(0, 19)}Z  ${msg}`);
-}
-
 const REASONS = {
   13: 'the owner has nothing left to move (no balance or allowance)',
   14: 'the exit coin is not healthy either, so it will not flee into it',
   15: 'the pool would pay less than the oracle price allows',
 };
 
-function short(e) {
-  const s = String(e?.message ?? e);
-  const code = s.match(/Error\(Contract, #(\d+)\)/);
-  if (code) return REASONS[code[1]] ?? `contract error #${code[1]}`;
-  return s.split('\n')[0].slice(0, 200);
-}
+const short = (e) => shortError(e, REASONS);
 
 /** Logs a message the first time it comes up in this run. */
 const said = new Set();
@@ -150,6 +97,13 @@ function once(msg) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const started = Date.now();
+if (TEND_POOL) {
+  try {
+    if (!(await tendDemoPool())) log('demo pool within 1% of one SAFE per DUSD');
+  } catch (e) {
+    log(`demo pool not tended: ${shortError(e)}`); // its errors come from the router and tokens, not Tripwire
+  }
+}
 let passes = 0;
 let failed = 0;
 for (;;) {

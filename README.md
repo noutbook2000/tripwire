@@ -147,7 +147,16 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
 - it holds no key: the first time it has something to send it makes a fresh testnet account and
   has Friendbot fund it (or it signs with `KEEPER_SECRET` if you set one);
 - [GitHub Actions](.github/workflows/keeper.yml) runs it around the clock: a new run every five
-  minutes, each watching for four and a half, so guards fire with the site closed.
+  minutes, each watching for four and a half, so guards fire with the site closed;
+- it also tends the demo pool ([`keeper/demo-pool.mjs`](keeper/demo-pool.mjs)). The demo's prices
+  are set by hand, but its Soroswap pool is real, and every demo guard that fires sells DUSD into
+  it. Left alone, a DUSD would buy less and less SAFE until the pool paid less than the guard's
+  floor and Tripwire refused to swap (as it should). So when a DUSD buys more than 1% away from
+  one SAFE, the keeper takes coins from the demo faucet and swaps them the other way. A real
+  market needs none of this. First run, Dec 18: the pool had drifted to 0.945 SAFE per DUSD and
+  three runs put it back to 1.000 ([ee90fe02…](https://stellar.expert/explorer/testnet/tx/ee90fe028942de5544444ec3b7f0cb653b097d39dc6f466040e34c6babb3d8e9),
+  [aa6b932e…](https://stellar.expert/explorer/testnet/tx/aa6b932e9f065c4bd1c47b946027c80915ab5d71010c67031887b53c9b6cfe96),
+  [43372360…](https://stellar.expert/explorer/testnet/tx/43372360bb81c91d25d33bb4e9e2e79c000b0396585293e5b5ddef6d071d54d7)).
 
 A recorded run with no page open (Dec 18, 2026, on the first contract): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
@@ -202,6 +211,7 @@ cd keeper
 npm ci
 node keeper.mjs            # one pass over all guards
 node keeper.mjs --for 270  # keep watching for 270 seconds
+node keeper.mjs --tend-demo-pool  # first put the demo pool back near one SAFE per DUSD
 ```
 
 | Variable | Default | Meaning |
@@ -238,7 +248,7 @@ contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
 web/                    monitor, testnet demo, your guards (React, Vite, stellar-sdk, Freighter)
-keeper/                 pokes every live guard; run by .github/workflows/keeper.yml
+keeper/                 pokes every live guard and tends the demo pool; run by .github/workflows/keeper.yml
 AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```
 

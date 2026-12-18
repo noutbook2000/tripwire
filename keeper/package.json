@@ -5,7 +5,7 @@
   "description": "Pokes every live Tripwire guard on Stellar testnet.",
   "scripts": {
     "once": "node keeper.mjs",
-    "watch": "node keeper.mjs --for 270"
+    "watch": "node keeper.mjs --for 270 --tend-demo-pool"
   },
   "engines": {
     "node": ">=20"
