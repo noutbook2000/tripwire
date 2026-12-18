@@ -129,9 +129,6 @@ function Hero({ board }: { board: Board | null }) {
   const coins = board?.coins ?? PLACEHOLDER;
   return (
     <section className="screen hero">
-      <p className="live-tag wrap">
-        <i className="dot" /> Live from Stellar mainnet
-      </p>
       <div className="wall" role="img" aria-label={coins.map((c) => `${c.coin.sym} ${c.price?.toFixed(4) ?? ''}`).join(', ')}>
         <div className="wall-wire" style={{ top: `${yf(LINE) * 100}%` }}>
           <Wire room={110} scrollPluck pluckOnMount pulse={board?.at} />
@@ -421,6 +418,14 @@ function End() {
         <div className="end-wire">
           <Wire room={90} pulse={kick} />
         </div>
+      </div>
+      <div className="end-more wrap">
+        <p>
+          Crash a test dollar yourself and watch Tripwire get you out. <span>Free, on Stellar testnet. No wallet needed.</span>
+        </p>
+        <a className="btn" href="#/try">
+          Try the demo <span>→</span>
+        </a>
       </div>
       <footer className="end-foot wrap">
         <a href={REPO} target="_blank" rel="noreferrer">

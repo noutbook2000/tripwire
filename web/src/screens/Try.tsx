@@ -34,6 +34,9 @@ type Phase = 'start' | 'ready' | 'guarded' | 'below' | 'unsure' | 'armed' | 'out
 const LIVE: GuardState[] = ['Watching', 'Armed'];
 const ONE = 100_000_000_000_000n;
 const CONFIRM_SECS = 30;
+const STEPS = ['Guard', 'Crash', 'Out'];
+/** Which of the three steps each phase is on (3 = all done). */
+const STEP: Record<Phase, number> = { start: 0, ready: 0, guarded: 1, unsure: 1, below: 2, armed: 2, out: 3 };
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 export function Try() {
@@ -248,7 +251,7 @@ export function Try() {
   const hash = lastFired ? fireTx[String(lastFired.id)] : undefined;
 
   const copy: Record<Phase, { word: string; tone: string; text: string }> = {
-    start: { word: '', tone: '', text: 'DUSD is a test dollar with three price feeds you control. Guard it, then sink it.' },
+    start: { word: '', tone: '', text: 'Take 1,000 test dollars, guard them, then crash their price yourself. Free, nothing to install.' },
     ready: { word: 'Unguarded', tone: '', text: 'Drag the red line to your price, then guard your DUSD.' },
     guarded: {
       word: 'Guarded',
@@ -258,7 +261,7 @@ export function Try() {
           ? `Feed ${liars[0].n} says ${liars[0].p.toFixed(3)}, far from the other two. It’s ignored: one feed can’t move the price.`
           : liars.length > 1
             ? `Feeds ${liars.map((l) => l.n).join(' and ')} are ignored: they’re too far from the rest.`
-            : `${amount(live?.cap ?? 0n, 0)} DUSD guarded at ${trigger.toFixed(3)}. Now crash the price.`,
+            : `${amount(live?.cap ?? 0n, 0)} DUSD guarded at ${trigger.toFixed(3)}. Now crash the price, or drag two feeds under the red line.`,
     },
     below: { word: 'Below', tone: 'amber', text: 'Two feeds agree it’s under the line. Arming.' },
     unsure: { word: 'Unsure', tone: '', text: 'The feeds disagree, so there’s no price to trust. It holds still.' },
@@ -307,7 +310,7 @@ export function Try() {
   else if (phase === 'ready' || phase === 'out') primary = { label: phase === 'out' ? 'Run it again' : 'Guard my DUSD', onClick: start };
   else if (phase === 'guarded') {
     primary = { label: 'Crash the price', onClick: () => feeds([0.93, 0.93, null]) };
-    secondary = outlier ? { label: 'Calm it', onClick: () => feeds([1, 1, 1]) } : { label: 'Fake a crash', onClick: () => feeds([1, 1, 0.4]) };
+    secondary = outlier ? { label: 'Calm it', onClick: () => feeds([1, 1, 1]) } : { label: 'Make one feed lie', onClick: () => feeds([1, 1, 0.4]) };
   } else if (phase === 'below') primary = { label: 'Arming', off: true };
   else if (phase === 'unsure') primary = { label: 'Calm the price', onClick: () => feeds([1, 1, 1]) };
   else {
@@ -333,8 +336,16 @@ export function Try() {
       </header>
 
       <section className="lab-state wrap">
+        <ol className="steps" aria-label="Steps">
+          {STEPS.map((s, i) => (
+            <li key={s} className={i < STEP[phase] ? 'done' : i === STEP[phase] ? 'now' : undefined} aria-current={i === STEP[phase] ? 'step' : undefined}>
+              <b>{i + 1}</b>
+              {s}
+            </li>
+          ))}
+        </ol>
         <div className="read">
-          <span className="sym">DUSD</span>
+          <span className="sym">DUSD price</span>
           <span className={`big-num${median !== null && median < trigger ? ' below' : ''}`}>{median === null ? '—' : median.toFixed(4)}</span>
         </div>
         {phase === 'out' && rec ? (
