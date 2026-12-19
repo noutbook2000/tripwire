@@ -16,6 +16,9 @@ change your rules after you set them.
 break a peg yourself (no wallet or install needed), and *Your guards*, where you guard coins in
 your own wallet (Freighter on testnet, or a test wallet made in the browser).
 
+**Video (2:38):** https://youtu.be/wkAehuEG-TU: the live prices, a crash in the demo, a guard of
+your own, and the proof on chain.
+
 Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can
 break. When USDC fell to about $0.88 in March 2023, most holders found out hours later. Tripwire
 is for treasuries, payment companies with float, DAOs and anyone else who holds several
