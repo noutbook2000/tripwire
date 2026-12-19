@@ -13,8 +13,9 @@ change your rules after you set them.
 </p>
 
 **Live:** https://tripwire-phi-three.vercel.app: a mainnet peg monitor, a testnet demo where you
-break a peg yourself (no wallet or install needed), and *Your guards*, where you guard coins in
-your own wallet (Freighter on testnet, or a test wallet made in the browser).
+break a peg yourself (no wallet or install needed), *Your guards*, where you guard coins in
+your own wallet (Freighter on testnet, or a test wallet made in the browser), and *Check a
+wallet*, which shows what a depeg would cost any mainnet wallet, read-only.
 
 **Video (2:38):** https://youtu.be/wkAehuEG-TU: the live prices, a crash in the demo, a guard of
 your own, and the proof on chain.
@@ -49,6 +50,10 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    state, where the price sits against your line, what you would get if it fired now (the
    contract's `preview`), *Run the keeper now* and *Cancel guard*, and where to get a push on
    your phone when it arms or fires.
+6. **Open *Check a wallet*** and paste a Stellar mainnet address, or click *Try a large exchange
+   wallet*. The page reads the wallet's stablecoins and their live prices and shows what a fall
+   to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at your line (drag it).
+   Nothing to sign.
 
 The demo's three price sources are shared and open, so the last visitor may have left them
 crashed. The demo says so, and *Guard* puts them back at $1.000.
@@ -136,7 +141,7 @@ On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269
 
 ## The web app
 
-`web/` is a small React app with three pages.
+`web/` is a small React app with four pages.
 
 - **Home**: live prices of USDC, PYUSD, USDT0, USDe and EURC, read straight from the RedStone
   and Reflector contracts on Stellar **mainnet** by simulation (read-only, no wallet, no fees),
@@ -167,6 +172,15 @@ On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269
     each event of your guards ([Alerts](#alerts));
   - past guards with what they swapped (*Your guards*), and the contract's recent events
     (*Everyone*).
+- **Check a wallet** (`#/check`): paste any Stellar address (a muxed `M…` one counts as its
+  base account). One Horizon request lists its trustlines; each is matched to a watched
+  stablecoin by contract address, derived from the asset's code and issuer, so a look-alike asset
+  with the same code never counts. With the home page's live prices, the page shows what the
+  wallet holds and what a fall to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at
+  your line (assuming the guard swaps near the line with 1% slippage; a sudden gap swaps lower).
+  Mainnet and read-only: nothing to sign or connect. *Try a large exchange wallet* checks an
+  address labelled as an exchange in Stellar Expert's directory, for anyone without a mainnet
+  wallet.
 
 The hosted copy is built by Vercel from the repository root (`vercel.json`) on every push to
 `main`. To run it locally, see [How to run](#how-to-run).
@@ -325,7 +339,7 @@ contracts/demo-oracle   open SEP-40 feed for the demo
 contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
-web/                    monitor, testnet demo, your guards (React, Vite, stellar-sdk, Freighter)
+web/                    monitor, testnet demo, your guards, wallet check (React, Vite, stellar-sdk, Freighter)
 keeper/                 pokes every live guard, sends alerts, tends the demo pool and prices; run by .github/workflows/keeper.yml
 AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```

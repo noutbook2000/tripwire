@@ -35,8 +35,8 @@ web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
 web/src/lib/wallet.ts            Freighter and the browser test wallet, behind one Signer
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
-web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation
-web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards)
+web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
+web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
 web/src/components/Wire.tsx      the red string drawn across the pages
 ```
 

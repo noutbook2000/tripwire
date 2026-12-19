@@ -3,13 +3,16 @@ import { Nav } from './components/Chrome';
 import { Home } from './screens/Home';
 import { Try } from './screens/Try';
 import { Guards } from './screens/Guards';
+import { Check } from './screens/Check';
 
-type Route = 'home' | 'try' | 'guards';
-const routeOf = (h: string): Route => (h.startsWith('#/try') ? 'try' : h.startsWith('#/guards') ? 'guards' : 'home');
+type Route = 'home' | 'try' | 'guards' | 'check';
+const routeOf = (h: string): Route =>
+  h.startsWith('#/try') ? 'try' : h.startsWith('#/guards') ? 'guards' : h.startsWith('#/check') ? 'check' : 'home';
 const TITLES: Record<Route, string> = {
   home: 'Tripwire · depeg guard for Stellar stablecoins',
   try: 'Tripwire · testnet demo',
   guards: 'Tripwire · your guards',
+  check: 'Tripwire · check a wallet',
 };
 
 export function App() {
@@ -32,7 +35,7 @@ export function App() {
   return (
     <>
       {route === 'home' && <Nav />}
-      <Boundary key={route}>{route === 'try' ? <Try /> : route === 'guards' ? <Guards /> : <Home />}</Boundary>
+      <Boundary key={route}>{route === 'try' ? <Try /> : route === 'guards' ? <Guards /> : route === 'check' ? <Check /> : <Home />}</Boundary>
     </>
   );
 }

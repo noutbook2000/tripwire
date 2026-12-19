@@ -28,7 +28,7 @@ import {
 import type { Sent } from '../lib/soroban';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
 import { alertsPage, alertTopic } from '../lib/alerts';
-import { AppBar, Toast } from '../components/Chrome';
+import { AppBar, Choice, Toast } from '../components/Chrome';
 import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, Scale, snap, under, useTrace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
@@ -584,29 +584,6 @@ export function Guards() {
 }
 
 // ───────────────────────── pieces ─────────────────────────
-
-/** A word in a sentence that can be one of a few values. */
-function Choice({ value, options, show, onPick, label }: { value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void; label: string }) {
-  return (
-    // a plain menu: one value in the sentence, the others a click away
-    <span className="choice">
-      {/* sizes the menu to the value shown, not to its longest option */}
-      <span className="choice-v" aria-hidden="true">
-        {show(value)}
-      </span>
-      <select aria-label={label} value={value} onChange={(e) => onPick(Number(e.target.value))}>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {show(o)}
-          </option>
-        ))}
-      </select>
-      <svg viewBox="0 0 10 6" aria-hidden="true">
-        <path d="M1 1l4 4 4-4" />
-      </svg>
-    </span>
-  );
-}
 
 /** What happened on chain: your past guards, or everyone's recent events. */
 function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEvent[] | null; me: string; mine: Set<string>; now: number }) {

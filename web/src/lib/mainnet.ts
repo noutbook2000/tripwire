@@ -1,6 +1,7 @@
 // Live peg monitor: reads real SEP-40 oracles on Stellar mainnet by simulation (free, read-only)
 // and applies the same rule as the Tripwire contract: drop stale and missing readings, drop
 // readings more than 2% off the first median, take the median of the rest.
+import { Asset, MuxedAccount, StrKey } from '@stellar/stellar-sdk';
 import { Chain, sv } from './soroban';
 import { COINS, MAINNET_PASSPHRASE, MAINNET_RPCS, MAX_DEV_BPS, ORACLES, type CoinSpec, type SourceSpec } from './config';
 import { median } from './format';
@@ -171,4 +172,38 @@ export async function loadBoard(): Promise<Board> {
   });
 
   return { at: now, coins, eurUsd };
+}
+
+// ───────── a wallet's stablecoins (Horizon, read-only) ─────────
+
+export const HORIZON = 'https://horizon.stellar.org';
+
+export type Holding = { coin: CoinSpec; balance: number };
+
+/** Normalizes a pasted address to its G account: trims it, and takes a muxed (M…) one's base account. */
+export function accountOf(text: string): string | null {
+  const a = text.trim().toUpperCase();
+  if (StrKey.isValidEd25519PublicKey(a)) return a;
+  if (StrKey.isValidMed25519PublicKey(a)) return MuxedAccount.fromAddress(a, '0').baseAccount().accountId();
+  return null;
+}
+
+/**
+ * The stablecoins the monitor watches that an account holds, from one Horizon request. Each coin
+ * is matched by its contract address, derived from the asset's code and issuer, so a look-alike
+ * asset with the same code from another issuer never counts. null when the account doesn't exist.
+ */
+export async function holdingsOf(account: string): Promise<Holding[] | null> {
+  const r = await fetch(`${HORIZON}/accounts/${account}`);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`Horizon answered HTTP ${r.status}`);
+  const a = (await r.json()) as { balances: { asset_code?: string; asset_issuer?: string; balance: string }[] };
+  const bySac = new Map(COINS.map((c) => [c.sac, c]));
+  const out: Holding[] = [];
+  for (const b of a.balances) {
+    if (!b.asset_code || !b.asset_issuer) continue;
+    const coin = bySac.get(new Asset(b.asset_code, b.asset_issuer).contractId(MAINNET_PASSPHRASE));
+    if (coin) out.push({ coin, balance: Number(b.balance) });
+  }
+  return out;
 }
