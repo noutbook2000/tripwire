@@ -27,6 +27,7 @@ import {
 } from '../lib/tripwire';
 import type { Sent } from '../lib/soroban';
 import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
+import { alertsPage, alertTopic } from '../lib/alerts';
 import { AppBar, Toast } from '../components/Chrome';
 import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, Scale, snap, under, useTrace } from '../components/Room';
 
@@ -70,6 +71,7 @@ export function Guards() {
   const [lineText, setLineText] = useState<string | null>(null); // the line as typed, while its field has focus
   const [work, setWork] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err'; tx?: string } | null>(null);
+  const [topicShown, setTopicShown] = useState(false);
   const [noFreighter, setNoFreighter] = useState(false);
   const [now, setNow] = useState(nowSec);
   const [fires, setFires] = useState(0);
@@ -191,6 +193,16 @@ export function Guards() {
       }
     });
   const testWallet = () => run('Making a test wallet', async () => setWallet(await pickTestWallet()));
+  const copyTopic = async () => {
+    if (!wallet) return;
+    setTopicShown(true);
+    try {
+      await navigator.clipboard.writeText(alertTopic(wallet.address));
+      setToast({ msg: 'Topic copied. In the ntfy app, tap Subscribe and paste it.', kind: 'ok' });
+    } catch {
+      // some browsers refuse the clipboard: the topic is printed under the sentence instead
+    }
+  };
   const leave = () => {
     disconnect();
     setWallet(null);
@@ -346,6 +358,18 @@ export function Guards() {
             {work === 'Cancelling' ? 'Cancelling…' : 'Cancel guard'}
           </button>
         </div>
+        <p className="say gd-after gd-alerts">
+          Get a push when it arms or fires, free through ntfy:{' '}
+          <a href={alertsPage(wallet.address)} target="_blank" rel="noreferrer">
+            open your alerts
+          </a>{' '}
+          in a browser, or{' '}
+          <button className="btn-text" onClick={copyTopic}>
+            copy your topic
+          </button>{' '}
+          into the ntfy app. Each change of this guard lands there within a minute.
+          {topicShown && <span className="gd-topic">{alertTopic(wallet.address)}</span>}
+        </p>
       </>
     );
   } else {

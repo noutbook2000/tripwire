@@ -29,10 +29,12 @@ scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (co
 keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
 keeper/demo-feeds.mjs            renews demo prices nobody has set for two days (--tend-demo-feeds)
+keeper/alerts.mjs                pushes each guard event to ntfy topic tw-<owner> (--alerts)
 keeper/chain.mjs                 the keeper's testnet account, reads by simulation, sends
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
 web/src/lib/wallet.ts            Freighter and the browser test wallet, behind one Signer
+web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation
 web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards)
 web/src/components/Wire.tsx      the red string drawn across the pages
@@ -70,5 +72,8 @@ web/src/components/Wire.tsx      the red string drawn across the pages
 - **The demo pool drifts.** Every demo fire sells DUSD into the DUSD/SAFE pool. The keeper's
   `--tend-demo-pool` swaps faucet coins back when it is more than 1% off; without it, demo fires
   start to revert with `SwapShort` (#15) once the pool pays less than the guard's floor.
+- **Alerts are a courtesy, not a source of truth.** ntfy.sh topics are public and anyone can post
+  to one, so every alert links its transaction and nothing reads alerts back. ntfy.sh refuses
+  posts that carry a browser `Origin` (HTTP 403), so only the keeper posts; the page only links.
 - **No secrets in the repository.** No `.env` is needed to run anything. The keeper funds a fresh
   testnet account through Friendbot when `KEEPER_SECRET` is not set.

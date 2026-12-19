@@ -4,7 +4,8 @@
 # queues behind it: together they cover the clock. Every 10 minutes it also puts the demo's
 # DUSD/SAFE pool back near one to one if demo fires have pushed it off (demo-pool.mjs), and
 # renews demo price feeds nobody has set for two days, since a guard trusts a reading for three
-# (demo-feeds.mjs).
+# (demo-feeds.mjs). After each pass it pushes new guard events to their owners through ntfy.sh
+# (alerts.mjs).
 # No secrets: the keeper funds a fresh testnet account from Friendbot when it needs one.
 name: keeper
 
@@ -35,4 +36,4 @@ jobs:
           cache: npm
           cache-dependency-path: keeper/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: node keeper.mjs --for 3300 --tend-demo-pool --tend-demo-feeds
+      - run: node keeper.mjs --for 3300 --tend-demo-pool --tend-demo-feeds --alerts

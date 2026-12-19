@@ -47,7 +47,8 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    guard, your line (type it, or drag or click on the scale), how long the price must stay under
    it, and under *Slippage, keeper tip, expiry* the rest. Sign once. The page shows each guard's
    state, where the price sits against your line, what you would get if it fired now (the
-   contract's `preview`), and *Run the keeper now* and *Cancel guard*.
+   contract's `preview`), *Run the keeper now* and *Cancel guard*, and where to get a push on
+   your phone when it arms or fires.
 
 The demo's three price sources are shared and open, so the last visitor may have left them
 crashed. The demo says so, and *Guard* puts them back at $1.000.
@@ -162,6 +163,8 @@ On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269
   - each live guard: *Watching*, *Under the line*, *Armed* with a countdown, or *Unsure* when the
     feeds disagree; the price against your line; what you would get if it fired now; *Run the
     keeper now* and *Cancel guard*;
+  - alerts: a link to your topic on [ntfy](https://ntfy.sh), where the keeper posts a push for
+    each event of your guards ([Alerts](#alerts));
   - past guards with what they swapped (*Your guards*), and the contract's recent events
     (*Everyone*).
 
@@ -194,7 +197,32 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
   guard trusts a reading for three days, so after three quiet days the demo coins would have no
   price and no guard could arm. When nobody has set a demo coin for two days, the keeper puts its
   three feeds back to 1.000; when only some of them are that old, it posts their own last price
-  again, so whatever a visitor left (one source lying, a crash) stays as it was.
+  again, so whatever a visitor left (one source lying, a crash) stays as it was;
+- and it tells owners what happened ([Alerts](#alerts)).
+
+### Alerts
+
+After each pass the keeper reads Tripwire's new events and posts each one as a push through
+[ntfy](https://ntfy.sh), a free push service with apps for Android and iOS and a web app, no
+sign-up ([`keeper/alerts.mjs`](keeper/alerts.mjs)). Each owner has a topic, `tw-<address>`;
+*Your guards* links to it. The messages read like this:
+
+| Event | Push |
+| --- | --- |
+| `guard_created` | **Guard #21 drawn.** Watching DUSD with your line at 0.970, up to 1,000 DUSD. You will get a message here if it falls under. |
+| `guard_armed` | **Guard #20 armed: DUSD at 0.950.** DUSD is under your line at 0.970. If it stays under for 2 min, Tripwire swaps it into SAFE. |
+| `guard_disarmed` | **Guard #20 stood down.** DUSD is back at 0.990, above your line at 0.970. Still watching. |
+| `guard_fired` | **Guard #20 fired.** 1,000 DUSD swapped for 986.18 SAFE at 0.950, sent to your wallet. |
+| `guard_cancelled` | **Guard #21 cancelled.** Tripwire can no longer move your DUSD: the allowance is back to zero. |
+
+Armed and fired go out at high priority. Tapping a push opens its transaction on Stellar Expert.
+The keeper keeps no state between runs: each run starts 15 minutes back and skips any event
+whose push is already on the topic (ntfy keeps messages for 12 hours).
+
+ntfy.sh topics are public. Anyone who knows your address can read your alerts (the same events
+are public on chain anyway), and anyone can post to your topic. So treat a push as a reason to
+look, not as proof: open its transaction before you act on it. The guard itself never depends on
+alerts; it fires whether you read them or not.
 
 A recorded run with no page open (Dec 18, 2026, on the first contract): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
@@ -260,14 +288,16 @@ node keeper.mjs            # one pass over all guards
 node keeper.mjs --for 3300 # keep watching for 55 minutes, one pass every 20 seconds
 node keeper.mjs --tend-demo-pool  # also keep the demo pool near one SAFE per DUSD
 node keeper.mjs --tend-demo-feeds # also renew demo prices nobody has set for two days
+node keeper.mjs --alerts          # also push each guard's events to its owner through ntfy
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KEEPER_SECRET` | not set | testnet secret key to sign with; if not set, the keeper makes a fresh account and has Friendbot fund it |
 | `TRIPWIRE_RPC` | the RPC in `deployments/testnet.json` | Soroban RPC to use |
+| `TRIPWIRE_NTFY` | `https://ntfy.sh` | ntfy server for `--alerts` (a self-hosted one works too) |
 
-Both are optional. Never use a mainnet key here.
+All three are optional. Never use a mainnet key here.
 
 ### Your own deployment
 
@@ -296,7 +326,7 @@ contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
 web/                    monitor, testnet demo, your guards (React, Vite, stellar-sdk, Freighter)
-keeper/                 pokes every live guard and tends the demo pool and prices; run by .github/workflows/keeper.yml
+keeper/                 pokes every live guard, sends alerts, tends the demo pool and prices; run by .github/workflows/keeper.yml
 AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```
 

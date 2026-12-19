@@ -13,9 +13,12 @@
 //                                       GitHub Actions runs it this way)
 //   node keeper.mjs --tend-demo-feeds   renew demo price feeds nobody has set for two days, first
 //                                       and every 10 minutes while watching (see demo-feeds.mjs)
+//   node keeper.mjs --alerts            after each pass, push an alert to the guard's owner through
+//                                       ntfy for every new Tripwire event (see alerts.mjs)
 //
 // Testnet access, and how the keeper gets an account without keeping a key, is in chain.mjs.
 
+import { sendAlerts } from './alerts.mjs';
 import { dep, EXPLORER, keeper, log, read, send, server, short as shortError, sv, tag } from './chain.mjs';
 import { tendDemoFeeds } from './demo-feeds.mjs';
 import { tendDemoPool } from './demo-pool.mjs';
@@ -29,6 +32,7 @@ const forAt = argv.indexOf('--for');
 const RUN_FOR_SECS = forAt >= 0 ? Number(argv[forAt + 1]) || 0 : 0;
 const TEND_POOL = argv.includes('--tend-demo-pool');
 const TEND_FEEDS = argv.includes('--tend-demo-feeds');
+const ALERTS = argv.includes('--alerts');
 
 // ───────────── one pass ─────────────
 
@@ -143,6 +147,13 @@ for (;;) {
   } catch (e) {
     failed++;
     log(`pass ${passes} failed: ${short(e)}`);
+  }
+  if (ALERTS) {
+    try {
+      await sendAlerts(); // after the pass, so the events of its own pokes are seen at once
+    } catch (e) {
+      once(`alerts not sent: ${shortError(e)}`);
+    }
   }
   if ((Date.now() - started) / 1000 + EVERY_SECS > RUN_FOR_SECS) break;
   await sleep(EVERY_SECS * 1000);
