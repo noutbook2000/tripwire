@@ -34,11 +34,12 @@ keeper/alerts.mjs                pushes each guard event to ntfy topic tw-<owner
 keeper/chain.mjs                 the keeper's testnet account, reads by simulation, sends
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
-web/src/lib/wallet.ts            Freighter and the browser test wallet, behind one Signer
+web/src/lib/wallet.ts            Freighter, the kit wallets (xBull, Albedo, Hana, Rabet) and the browser test wallet, behind one Signer
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
 web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
 web/src/components/Wire.tsx      the red string drawn across the pages
+web/src/components/Chrome.tsx    app bar, toast, Choice (a word that opens a short list), Menu (the wallet list)
 docs/threat-model.md             threats, what stops each, what is left over, known limits
 ```
 
@@ -80,5 +81,12 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - **The price rule has two descriptions.** `health_of` in `lib.rs` and `model()` in
   `tests/random.rs` must agree; a change to one needs the same change to the other, and to
   `docs/threat-model.md` if it moves a limit.
+- **Wallet modules load on demand.** Import Stellar Wallets Kit modules one at a time
+  (`@creit.tech/stellar-wallets-kit/modules/<name>`) and only through `import()` in `wallet.ts`;
+  the package root pulls in the kit's own modal and every wallet. The kit also installs packages
+  for WalletConnect, HOT, Ledger and Trezor, which `npm audit` flags; none is imported, so none
+  reaches the built site (look in `web/dist/assets` after a change). Install scripts are off in
+  `web/.npmrc`. xBull and Albedo work in their own window and never answer when it is blocked
+  or closed, so `watchWindow` in `wallet.ts` watches it and fails the call instead.
 - **No secrets in the repository.** No `.env` is needed to run anything. The keeper funds a fresh
   testnet account through Friendbot when `KEEPER_SECRET` is not set.

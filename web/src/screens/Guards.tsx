@@ -26,9 +26,9 @@ import {
   type TwEvent,
 } from '../lib/tripwire';
 import type { Sent } from '../lib/soroban';
-import { connectFreighter, disconnect, FreighterMissing, friendbot, pickTestWallet, resumeWallet, type Wallet } from '../lib/wallet';
+import { connectWallet, disconnect, friendbot, installed, pickTestWallet, resumeWallet, WALLETS, WalletMissing, type Wallet, type WalletId, type WalletOption } from '../lib/wallet';
 import { alertsPage, alertTopic } from '../lib/alerts';
-import { AppBar, Choice, Toast } from '../components/Chrome';
+import { AppBar, Choice, Menu, Toast } from '../components/Chrome';
 import { LINE_MAX, LINE_MIN, LineWire, Peg, PriceMark, PriceTrace, Scale, snap, under, useTrace } from '../components/Room';
 
 type Bal = { xlm: bigint; dusd: bigint; safe: bigint };
@@ -72,7 +72,8 @@ export function Guards() {
   const [work, setWork] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err'; tx?: string } | null>(null);
   const [topicShown, setTopicShown] = useState(false);
-  const [noFreighter, setNoFreighter] = useState(false);
+  const [missing, setMissing] = useState<WalletOption | null>(null); // the wallet picked last, if it isn't in this browser
+  const [here, setHere] = useState<Partial<Record<WalletId, boolean>>>({});
   const [now, setNow] = useState(nowSec);
   const [fires, setFires] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -173,8 +174,8 @@ export function Guards() {
       const tx = (r as Partial<Sent> | undefined)?.hash;
       if (ok) setToast({ msg: typeof ok === 'function' ? ok(r) : ok, kind: 'ok', tx });
     } catch (e) {
-      // a missing Freighter is explained right under the button, with a link to get it
-      if (!(e instanceof FreighterMissing)) setToast({ msg: explain(e, ctx), kind: 'err' });
+      // a missing wallet is explained right under the button, with a link to get it
+      if (!(e instanceof WalletMissing)) setToast({ msg: explain(e, ctx), kind: 'err' });
     } finally {
       setWork(null);
       refresh();
@@ -182,16 +183,24 @@ export function Guards() {
     }
   };
 
-  const connect = () =>
+  const connect = (id: WalletId) =>
     run('Connecting', async () => {
+      setMissing(null);
       try {
-        setWallet(await connectFreighter());
-        setNoFreighter(false);
+        setWallet(await connectWallet(id));
       } catch (e) {
-        if (e instanceof FreighterMissing) setNoFreighter(true);
+        if (e instanceof WalletMissing) setMissing(e.wallet);
         throw e;
       }
     });
+  // which wallets are here, asked each time the list opens (an extension may have been added)
+  const lookAround = () => WALLETS.forEach((w) => installed(w.id).then((ok) => setHere((h) => ({ ...h, [w.id]: ok }))));
+  const walletItems = WALLETS.map((w) => ({
+    key: w.id,
+    name: w.name,
+    note: w.web ? 'opens its own window' : here[w.id] === undefined ? '' : here[w.id] ? 'in this browser' : 'not in this browser',
+    dim: !w.web && here[w.id] === false,
+  }));
   const testWallet = () => run('Making a test wallet', async () => setWallet(await pickTestWallet()));
   const copyTopic = async () => {
     if (!wallet) return;
@@ -256,20 +265,20 @@ export function Guards() {
           stay in your wallet until then.
         </p>
         <div className="acts">
-          <button className="btn" disabled={!resumed || !!work} onClick={connect}>
+          <Menu items={walletItems} onPick={(id) => connect(id as WalletId)} onOpen={lookAround} disabled={!resumed || !!work} label="Wallets that work on Stellar testnet">
             {work === 'Connecting' && <span className="spin" />}
-            {resumed ? 'Connect Freighter' : 'Looking for your wallet'}
-          </button>
+            {resumed ? 'Connect a wallet' : 'Looking for your wallet'}
+          </Menu>
           <button className="btn-text" disabled={!!work} onClick={testWallet}>
             {work === 'Making a test wallet' ? 'Making one…' : 'Use a test wallet instead'}
           </button>
         </div>
         <p className="say gd-after">A test wallet is a key kept in this browser, for Stellar testnet only. Nothing to install.</p>
-        {noFreighter && (
+        {missing && (
           <p className="say gd-after">
-            Freighter isn’t in this browser.{' '}
-            <a href="https://www.freighter.app" target="_blank" rel="noreferrer">
-              Get Freighter
+            {missing.name} isn’t in this browser.{' '}
+            <a href={missing.url} target="_blank" rel="noreferrer">
+              Get {missing.name}
             </a>
             , switch it to Testnet and connect again.
           </p>
@@ -520,7 +529,7 @@ export function Guards() {
         <p className="say gd-after">
           {funded === false
             ? 'A new testnet account needs a little XLM for fees. Friendbot gives it for free.'
-            : `One signature on Stellar testnet. Your DUSD stays in your wallet until it fires${wallet.kind === 'freighter' ? '; Freighter asks first' : ''}.`}
+            : `One signature on Stellar testnet. Your DUSD stays in your wallet until it fires${wallet.kind !== 'test' ? `; ${wallet.name} asks first` : ''}.`}
         </p>
       </>
     );
@@ -534,7 +543,7 @@ export function Guards() {
       </a>
       {bal && ` · ${amount(bal.safe, 0)} SAFE`}
       <button className="btn-text" onClick={leave}>
-        {wallet.kind === 'freighter' ? 'Disconnect' : 'Switch wallet'}
+        {wallet.kind !== 'test' ? 'Disconnect' : 'Switch wallet'}
       </button>
     </p>
   );
@@ -550,7 +559,7 @@ export function Guards() {
                 {bal && <span className="purse-more"> · {amount(bal.safe, 0)} SAFE</span>}
               </a>{' '}
               <button className="btn-text purse-out" onClick={leave}>
-                {wallet.kind === 'freighter' ? 'Disconnect' : 'Switch wallet'}
+                {wallet.kind !== 'test' ? 'Disconnect' : 'Switch wallet'}
               </button>
             </span>
           ) : (
@@ -577,7 +586,11 @@ export function Guards() {
       {wallet && <History past={past} events={events} me={wallet.address} mine={new Set(guards?.map((g) => String(g.id)))} now={now} />}
 
       {fires > 0 && <div key={fires} className="flash" aria-hidden="true" />}
-      {work && wallet?.kind === 'freighter' && <div className="gd-sign">Check Freighter: {work.toLowerCase()}…</div>}
+      {work && wallet && wallet.kind !== 'test' && (
+        <div className="gd-sign">
+          Check {wallet.name}: {work.toLowerCase()}…
+        </div>
+      )}
       {toast && <Toast msg={toast.msg} kind={toast.kind} tx={toast.tx} onClose={() => setToast(null)} />}
     </main>
   );

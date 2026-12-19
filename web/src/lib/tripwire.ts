@@ -226,7 +226,8 @@ export function explain(e: unknown, context: 'tripwire' | 'faucet' | 'feed' = 't
     return first.length > 180 ? `${first.slice(0, 180)}…` : first;
   }
   const m = (e as Error)?.message ?? String(e);
-  if (/declined|rejected|denied/i.test(m)) return 'Signing was cancelled.';
+  if (/pop-?up.*block|block.*pop-?up/i.test(m)) return 'The browser blocked the wallet’s window. Allow pop-ups for this site and try again.';
+  if (/declined|rejected|denied|cancel|closed/i.test(m)) return 'Signing was cancelled.';
   if (/Account not found/i.test(m)) return 'This account has no testnet XLM yet. Fund it first.';
   return m.length > 200 ? `${m.slice(0, 200)}…` : m;
 }

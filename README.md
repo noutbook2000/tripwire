@@ -14,8 +14,8 @@ change your rules after you set them.
 
 **Live:** https://tripwire-phi-three.vercel.app: a mainnet peg monitor, a testnet demo where you
 break a peg yourself (no wallet or install needed), *Your guards*, where you guard coins in
-your own wallet (Freighter on testnet, or a test wallet made in the browser), and *Check a
-wallet*, which shows what a depeg would cost any mainnet wallet, read-only.
+your own wallet (Freighter, xBull, Albedo, Hana or Rabet on testnet, or a test wallet made in
+the browser), and *Check a wallet*, which shows what a depeg would cost any mainnet wallet, read-only.
 
 **Video (2:38):** https://youtu.be/wkAehuEG-TU: the live prices, a crash in the demo, a guard of
 your own, and the proof on chain.
@@ -43,8 +43,8 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    under your line, if you drew it lower; the button says where): the guard arms, waits out its
    30-second window and fires through the real Soroswap pool. *See the swap on Stellar Expert*
    opens the transaction.
-5. **Open *Your guards*** to use your own wallet: *Connect Freighter* (switched to Testnet), or
-   *Use a test wallet instead*. *Take 1,000 test DUSD*, then fill in one sentence: how much to
+5. **Open *Your guards*** to use your own wallet: *Connect a wallet* and pick yours (switched to
+   Testnet), or *Use a test wallet instead*. *Take 1,000 test DUSD*, then fill in one sentence: how much to
    guard, your line (type it, or drag or click on the scale), how long the price must stay under
    it, and under *Slippage, keeper tip, expiry* the rest. Sign once. The page shows each guard's
    state, where the price sits against your line, what you would get if it fired now (the
@@ -163,9 +163,15 @@ On Dec 18, 2026 both were `d27ac931ed9309f530da4f8c4855ee9275ca36cfa5ec6ae124269
   real Soroswap pool. *Make one source lie* moves only one source, which the median ignores.
   *Play again at …* swaps the SAFE back to DUSD through the same pool and starts over. You can
   also drag any source yourself.
-- **Your guards** (`#/guards`): the app itself, with your own wallet. Connect
-  [Freighter](https://www.freighter.app) on Testnet (it signs every transaction; the page never
-  sees a key), or use a test wallet kept in this browser. Then:
+- **Your guards** (`#/guards`): the app itself, with your own wallet. *Connect a wallet* lists
+  the wallets that can sign on testnet: the extensions [Freighter](https://www.freighter.app),
+  [Hana](https://hanawallet.io) and [Rabet](https://rabet.io) (switched to Testnet), and
+  [xBull](https://xbull.app) and [Albedo](https://albedo.link), which open in a window of their
+  own (allow pop-ups). The list says which ones are in this browser. Each wallet signs every
+  transaction itself; the page never sees a key. Freighter goes through its own API, the others
+  through [Stellar Wallets Kit](https://github.com/Creit-Tech/Stellar-Wallets-Kit) modules,
+  loaded only when the list opens. LOBSTR is left out: it can't be told which network to sign
+  for. Or use a test wallet kept in this browser. Then:
   - your DUSD, SAFE and *Take 1,000 test DUSD* (once an hour);
   - one sentence to fill in: how much DUSD, your line from $0.900 to $0.995 (type it, or drag or
     click on the price scale), how long the price must stay under it (a menu: 30 s, 2 min,
@@ -286,7 +292,11 @@ npm run build      # static site in web/dist
 
 Open `http://localhost:5173/#/try` for the demo and follow [Check it in two minutes](#check-it-in-two-minutes),
 or `http://localhost:5173/#/guards` for your own guards. The test wallet is kept in the
-browser's local storage, per site; Freighter must be set to Testnet.
+browser's local storage, per site; a wallet extension must be set to Testnet.
+
+`web/.npmrc` turns install scripts off: the site needs none. `npm audit` lists advisories in
+packages that Stellar Wallets Kit installs for its WalletConnect and HOT wallet modules; the site
+imports neither module, and the built site contains none of their code.
 
 ### Contracts
 
@@ -346,7 +356,7 @@ contracts/demo-oracle   open SEP-40 feed for the demo
 contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
-web/                    monitor, testnet demo, your guards, wallet check (React, Vite, stellar-sdk, Freighter)
+web/                    monitor, testnet demo, your guards, wallet check (React, Vite, stellar-sdk, Stellar Wallets Kit)
 keeper/                 pokes every live guard, sends alerts, tends the demo pool and prices; run by .github/workflows/keeper.yml
 docs/                   threat model, recorded testnet run, pictures
 AGENTS.md               how the code fits together, commands, rules that are easy to break

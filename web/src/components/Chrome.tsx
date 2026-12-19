@@ -82,18 +82,18 @@ export function Toast({ msg, kind, tx, onClose }: { msg: string; kind: 'ok' | 'e
   );
 }
 
-/** A word in a sentence that can be one of a few values: a chip that opens a short list. */
-export function Choice({ value, options, show, onPick, label }: { value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void; label: string }) {
+
+/** What the short lists hanging under a button share: opening, closing, keys, staying on screen. */
+function usePop(count: number, onPick: (i: number) => void) {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
   const [shift, setShift] = useState({ x: 0, up: false });
   const root = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLSpanElement>(null);
-  const id = useId();
 
   const openAt = (i: number) => {
-    setAt(Math.max(0, Math.min(options.length - 1, i)));
+    setAt(Math.max(0, Math.min(count - 1, i)));
     setShift({ x: 0, up: false });
     setOpen(true);
   };
@@ -101,9 +101,9 @@ export function Choice({ value, options, show, onPick, label }: { value: number;
     setOpen(false);
     if (refocus) button.current?.focus();
   };
-  const pick = (v: number) => {
-    onPick(v);
+  const pick = (i: number) => {
     close(true);
+    onPick(i);
   };
 
   // keep the list on screen: nudge it left at the right edge, open it upwards near the bottom
@@ -126,21 +126,21 @@ export function Choice({ value, options, show, onPick, label }: { value: number;
     return () => document.removeEventListener('pointerdown', away);
   }, [open]);
 
-  const onButtonKey = (e: KeyboardEvent) => {
+  const onButtonKey = (e: KeyboardEvent, from: number) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      openAt(options.indexOf(value));
+      openAt(from);
     }
   };
   const onListKey = (e: KeyboardEvent) => {
-    const last = options.length - 1;
+    const last = count - 1;
     const go: Record<string, number> = { ArrowDown: Math.min(last, at + 1), ArrowUp: Math.max(0, at - 1), Home: 0, End: last };
     if (e.key in go) {
       e.preventDefault();
       setAt(go[e.key]);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      pick(options[at]);
+      pick(at);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       close(true);
@@ -148,37 +148,52 @@ export function Choice({ value, options, show, onPick, label }: { value: number;
       close(false);
     }
   };
+  const listClass = (base: string) => (shift.up ? `${base} up` : base);
+  const listStyle = shift.x ? { marginLeft: shift.x } : undefined;
+
+  return { open, at, setAt, root, button, list, openAt, close, pick, onButtonKey, onListKey, listClass, listStyle };
+}
+
+const Chevron = () => (
+  <svg viewBox="0 0 10 6" aria-hidden="true">
+    <path d="M1 1l4 4 4-4" />
+  </svg>
+);
+
+/** A word in a sentence that can be one of a few values: a chip that opens a short list. */
+export function Choice({ value, options, show, onPick, label }: { value: number; options: number[]; show: (v: number) => string; onPick: (v: number) => void; label: string }) {
+  const pop = usePop(options.length, (i) => onPick(options[i]));
+  const id = useId();
+  const now = options.indexOf(value);
 
   return (
-    <span className={open ? 'choice open' : 'choice'} ref={root}>
+    <span className={pop.open ? 'choice open' : 'choice'} ref={pop.root}>
       <button
-        ref={button}
+        ref={pop.button}
         type="button"
         className="choice-b"
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-list` : undefined}
+        aria-expanded={pop.open}
+        aria-controls={pop.open ? `${id}-list` : undefined}
         aria-label={`${label}: ${show(value)}`}
-        onClick={() => (open ? close(false) : openAt(options.indexOf(value)))}
-        onKeyDown={onButtonKey}
+        onClick={() => (pop.open ? pop.close(false) : pop.openAt(now))}
+        onKeyDown={(e) => pop.onButtonKey(e, now)}
       >
         {show(value)}
-        <svg viewBox="0 0 10 6" aria-hidden="true">
-          <path d="M1 1l4 4 4-4" />
-        </svg>
+        <Chevron />
       </button>
-      {open && (
+      {pop.open && (
         // spans, not ul/li: the list sits inside a sentence, and a <p> may not hold a <ul>
         <span
-          ref={list}
+          ref={pop.list}
           id={`${id}-list`}
-          className={shift.up ? 'choice-list up' : 'choice-list'}
-          style={shift.x ? { marginLeft: shift.x } : undefined}
+          className={pop.listClass('choice-list')}
+          style={pop.listStyle}
           role="listbox"
           tabIndex={-1}
           aria-label={label}
-          aria-activedescendant={`${id}-${at}`}
-          onKeyDown={onListKey}
+          aria-activedescendant={`${id}-${pop.at}`}
+          onKeyDown={pop.onListKey}
         >
           {options.map((o, i) => (
             <span
@@ -186,9 +201,9 @@ export function Choice({ value, options, show, onPick, label }: { value: number;
               id={`${id}-${i}`}
               role="option"
               aria-selected={o === value}
-              className={i === at ? 'on' : undefined}
-              onPointerMove={() => setAt(i)}
-              onClick={() => pick(o)}
+              className={i === pop.at ? 'on' : undefined}
+              onPointerMove={() => pop.setAt(i)}
+              onClick={() => pop.pick(i)}
             >
               {show(o)}
               {o === value && (
@@ -196,6 +211,64 @@ export function Choice({ value, options, show, onPick, label }: { value: number;
                   <path d="M1 5.2l3.4 3.3L11 1.5" />
                 </svg>
               )}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export type MenuItem = { key: string; name: string; note?: string; dim?: boolean };
+
+/** A button that opens a short list of things to do, such as which wallet to connect. */
+export function Menu({ items, onPick, onOpen, disabled, label, children }: { items: MenuItem[]; onPick: (key: string) => void; onOpen?: () => void; disabled?: boolean; label: string; children: ReactNode }) {
+  const pop = usePop(items.length, (i) => onPick(items[i].key));
+  const id = useId();
+  const openAt = (i: number) => {
+    onOpen?.();
+    pop.openAt(i);
+  };
+
+  return (
+    <span className={pop.open ? 'menu open' : 'menu'} ref={pop.root}>
+      <button
+        ref={pop.button}
+        type="button"
+        className="btn"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={pop.open}
+        aria-controls={pop.open ? `${id}-list` : undefined}
+        onClick={() => (pop.open ? pop.close(false) : openAt(0))}
+        onKeyDown={(e) => pop.onButtonKey(e, 0)}
+      >
+        {children}
+        <Chevron />
+      </button>
+      {pop.open && (
+        <span
+          ref={pop.list}
+          id={`${id}-list`}
+          className={pop.listClass('choice-list menu-list')}
+          style={pop.listStyle}
+          role="menu"
+          tabIndex={-1}
+          aria-label={label}
+          aria-activedescendant={`${id}-${pop.at}`}
+          onKeyDown={pop.onListKey}
+        >
+          {items.map((it, i) => (
+            <span
+              key={it.key}
+              id={`${id}-${i}`}
+              role="menuitem"
+              className={[i === pop.at && 'on', it.dim && 'dim'].filter(Boolean).join(' ') || undefined}
+              onPointerMove={() => pop.setAt(i)}
+              onClick={() => pop.pick(i)}
+            >
+              {it.name}
+              {it.note && <small>{it.note}</small>}
             </span>
           ))}
         </span>

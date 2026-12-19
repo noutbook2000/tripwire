@@ -354,6 +354,16 @@ label.big-num { cursor: text; }
 @keyframes choice-in { from { opacity: 0; transform: translateY(-4px); } }
 .choice-list.up { animation-name: choice-up; }
 @keyframes choice-up { from { opacity: 0; transform: translateY(4px); } }
+/* a button that opens a list of things to do (which wallet to connect) */
+.menu { position: relative; display: inline-block; }
+.menu > .btn svg { width: 11px; height: 7px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; transition: transform .2s var(--ease); }
+.menu.open > .btn svg { transform: rotate(180deg); }
+.menu.open > .btn:not(:hover) { box-shadow: 0 0 0 4px rgba(242, 240, 234, .14); }
+.choice-list.menu-list { min-width: max(100%, 320px); font-size: 24px; }
+.menu-list > span { padding: 11px 14px; }
+.menu-list small { font: 400 14px/1 var(--sans); color: var(--ink-2); }
+.menu-list > span.dim { color: rgba(242, 240, 234, .42); }
+.menu-list > span.dim small { color: rgba(242, 240, 234, .42); }
 .gd-more { margin-top: 14px; align-self: flex-start; font-size: 16px; }
 .gd-warn { margin: 18px 0 0; }
 .gd-after { margin: 18px 0 0; font-size: 17px; }
