@@ -12,7 +12,8 @@
 //! * A guard copies its oracle sets when it is created, so later admin changes to the
 //!   market list cannot change an existing guard.
 //! * One broken, stale or lying oracle cannot fire a guard: readings are filtered for
-//!   freshness and outliers, and a quorum of agreeing feeds is required.
+//!   freshness and outliers, and a quorum of agreeing feeds is required. Nor can it stop
+//!   one: a reading no market could give (above `MAX_PRICE`) is an outlier from the start.
 //! * Tripwire will not swap into an exit coin that is itself below the trigger.
 //! * The swap must return at least the oracle-implied fair value minus the holder's
 //!   slippage limit, or the whole transaction reverts and the guard stays armed.
@@ -69,6 +70,10 @@ pub trait Router {
 /// Internal price scale: 14 decimals, 1.00 USD = 10^14 (same as Reflector).
 pub const PRICE_DECIMALS: u32 = 14;
 pub const ONE: i128 = 100_000_000_000_000;
+/// The highest reading the price rule will consider: a trillion dollars a unit. Above it no
+/// market price is possible, so the reading is an outlier whatever the rule's settings, and
+/// every sum and product in the rule stays far below the i128 limit (about 1.7e38).
+pub const MAX_PRICE: i128 = 1_000_000_000_000 * ONE;
 
 pub const MAX_SOURCES: u32 = 5;
 pub const MAX_TIP_BPS: u32 = 100;
@@ -808,6 +813,8 @@ pub(crate) fn health_of(env: &Env, feed: &Feed) -> Health {
                 let age_ok = if ts <= now { now - ts <= feed.max_age } else { ts - now <= FUTURE_SKEW };
                 let status = if price <= 0 {
                     ReadingStatus::Missing
+                } else if price > MAX_PRICE {
+                    ReadingStatus::Outlier
                 } else if age_ok {
                     ReadingStatus::Used
                 } else {

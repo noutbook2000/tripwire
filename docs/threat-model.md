@@ -2,7 +2,7 @@
 
 What could go wrong with a Tripwire guard, what stops it, what is left over, and where it is
 tested. This covers the contract deployed on testnet
-(`CA66RF2LO3BQETVOPJKVYUDYAWMXYY7IX4JFNMVLG2HGF4FZY5UU5XLZ`), the keeper and the site. Nothing here
+(`CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL`), the keeper and the site. Nothing here
 has been audited.
 
 ## What a guard may do
@@ -25,7 +25,8 @@ Everything below is about keeping it to that.
 
 | Threat | What stops it | What is left over | Tested by |
 | --- | --- | --- | --- |
-| **One oracle lies** to set a guard off or to hold it back | The price is the median after dropping readings too far from the first median (`max_dev_bps`, 2% on testnet) and needs a quorum (2 of 3). | A majority of a guard's feeds lying together can fire it. Even then the swap pays the pool's price and must clear the floor, so the owner ends up in the exit coin at a market rate, less slippage and tip. A single feed reporting an absurd number (above $10^20) can stop the price for a while: see [Known limits](#known-limits). | `a_lying_minority_can_neither_move_nor_stop_the_price` (1,500 random cases), `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire` |
+| **One oracle lies** to set a guard off or to hold it back | The price is the median after dropping readings too far from the first median (`max_dev_bps`, 2% on testnet) and needs a quorum (2 of 3). | A majority of a guard's feeds lying together can fire it. Even then the swap pays the pool's price and must clear the floor, so the owner ends up in the exit coin at a market rate, less slippage and tip. | `a_lying_minority_can_neither_move_nor_stop_the_price` (1,500 random cases), `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire` |
+| **One oracle sends an absurd number** (up to the largest an i128 holds) to break the arithmetic and stop every guard on that market | A reading above a trillion dollars a unit (`MAX_PRICE`) is an outlier from the start, before any sum or product, so nothing in the price rule can overflow. | None known. The first contracts had this hole: see [Fixed since the first contracts](#fixed-since-the-first-contracts). | `even_an_absurd_lie_cannot_stop_the_price`, and absurd readings mixed into the random oracle sets and the random liars above |
 | **Oracles go stale or down** in a crash | A reading older than `max_age` (3 days on testnet), dated more than 60 s ahead, missing, or from a call that fails, is not used. Without a quorum `poke` answers Unsure and does nothing. | This is a choice: no fresh price means no sale. A guard whose oracles all stop does not get its owner out. | `stale_missing_and_failing_feeds_never_count` (800 random cases), `stale_data_means_unsure_not_fire`, `a_broken_feed_counts_as_missing_not_as_a_failure` |
 | **Feeds in other formats** (8 decimals, millisecond timestamps) read wrong | Every price is scaled to 14 decimals; a timestamp above 10^11 is read as milliseconds. | None known. | `health_matches_the_model_and_ignores_source_order` (sources of 0 to 18 decimals, seconds and milliseconds), `eight_decimals_and_millisecond_timestamps_are_normalized` |
 | **Pool manipulation**: someone moves the Soroswap price, or sandwiches the firing transaction | The swap's floor comes from the oracles, not from the pool: fair value minus the slippage limit. Below it the transaction reverts and the guard stays armed for the next poke. | An attacker can take up to the slippage limit. That is the owner's chosen price for getting out fast. | `guards_fire_only_after_the_wait_and_never_below_the_floor` (60 random guards, 1,864 pokes, 101 refused swaps), `a_bad_pool_price_reverts_and_keeps_the_guard_armed` |
@@ -42,35 +43,46 @@ Everything below is about keeping it to that.
 
 ## Known limits
 
-1. **An absurd reading can stop the price.** If any feed in a guard's set reports a price above
-   about 1.7 × 10^34 in 14 decimals (more than $10^20), `dev * 10_000` in the outlier check
-   overflows, and `health` and `poke` fail on every call while that reading stands. No coins
-   move and owners can still cancel, but the guard cannot fire. The random tests found it; the
-   test `even_an_absurd_lie_cannot_stop_the_price` records it and is skipped
-   (`cargo test -p tripwire --test random -- --ignored` shows it failing). The fix is small
-   (checked arithmetic, with an absurd reading counted as an outlier). But the contract has no
-   upgrade function, so the fix needs a new deployment, and guards already drawn stay on this
-   one.
-2. **A colluding majority of a guard's oracles** can fire it or hold it back. The quorum and the
+1. **A colluding majority of a guard's oracles** can fire it or hold it back. The quorum and the
    outlier rule only protect against a minority.
-3. **Somebody has to poke.** The contract never acts on its own.
-4. **Gaps.** A guard sells after the wait, at whatever the pool pays above the floor. It cannot
+2. **Somebody has to poke.** The contract never acts on its own.
+3. **Gaps.** A guard sells after the wait, at whatever the pool pays above the floor. It cannot
    sell at the line once the price is already far below it.
-5. **Slippage is the owner's price for speed.** A sandwich can take up to it.
-6. **Testnet only, no audit.**
+4. **Slippage is the owner's price for speed.** A sandwich can take up to it.
+5. **Testnet only, no audit.**
+
+## Fixed since the first contracts
+
+The contract has no upgrade function, so each fix below shipped as a new contract on the same
+coins, feeds and pool. Guards drawn on an earlier contract stay there.
+
+- **An absurd reading could stop the price** (found by the random tests on Dec 19). If any feed
+  in a guard's set reported more than about 1.7 × 10^34 in 14 decimals (over $10^20 a unit),
+  `dev * 10_000` in the outlier check overflowed, and `health` and `poke` failed on every call
+  while that reading stood. No coins could move and owners could still cancel, but the guard
+  could not fire. Now any reading above `MAX_PRICE` ($10^12 a unit) is an outlier before the
+  arithmetic, which keeps every sum and product in the rule far below the i128 limit. The test
+  `even_an_absurd_lie_cannot_stop_the_price` failed on the old code and passes on the new.
+- **Cancelling failed on chain** (found on the live site on Dec 18). `cancel_guard` revoked the
+  allowance with the current ledger number, which no longer matched what the owner had signed
+  by the time the network ran it. Now it uses the guard's own expiry. Test
+  `cancel_signed_earlier_still_lands_ledgers_later`.
 
 ## How it was checked
 
 - **22 unit tests** in [`contracts/tripwire/src/test.rs`](../contracts/tripwire/src/test.rs),
   one or more per rule, with a mock router that has Soroswap's authorization flow.
-- **4 random-input tests** in [`contracts/tripwire/tests/random.rs`](../contracts/tripwire/tests/random.rs),
+- **5 random-input tests** in [`contracts/tripwire/tests/random.rs`](../contracts/tripwire/tests/random.rs),
   with no extra dependencies (a seeded generator; a failing case prints its seed):
   - 1,500 random oracle sets (1 to 5 sources; prices from below $0.01 to $10^6, zero and
-    negative; 0 to 18 decimals; fresh, stale, ahead of time and millisecond timestamps; silent
+    negative, and now and then a number no market could give, up to the largest an i128 holds;
+    0 to 18 decimals; fresh, stale, ahead of time and millisecond timestamps; silent
     and failing feeds; random quorum, age and deviation limits), each compared with a separate,
     plain model of the price rule, then shuffled to check that order changes nothing;
-  - 1,500 cases of an honest majority against liars that say anything: the price stays inside
-    the honest range and a decision is always reached;
+  - 1,500 cases of an honest majority against liars that say anything, absurd numbers included:
+    the price stays inside the honest range and a decision is always reached;
+  - one feed sending the edge cases ($10^12 exactly, just above it, 10^34, i128::MAX) next to
+    honest feeds, with and without the deviation check: the price stays at the honest one;
   - 800 cases checking that no stale, missing or failing reading is ever used;
   - 60 guards walked through up to 40 steps each (time passes, the three feeds move and
     sometimes one lies, the exit coin wobbles, the pool rate changes). After every poke the

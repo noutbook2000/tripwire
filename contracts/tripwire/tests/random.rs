@@ -149,9 +149,13 @@ struct Verdict {
     readings: std::vec::Vec<(ReadingStatus, i128, u64)>,
 }
 
+/// A trillion dollars a unit: no reading above it can be a market price.
+const ABSURD_ABOVE: i128 = 1_000_000_000_000 * ONE;
+
 /// The price rule as the README states it, written without looking at the contract's loops:
-/// drop missing and stale readings, drop those further than max_dev from the median of the rest,
-/// and take the median of what is left if at least `quorum` remain.
+/// drop missing and stale readings and any reading above a trillion dollars, drop those further
+/// than max_dev from the median of the rest, and take the median of what is left if at least
+/// `quorum` remain.
 fn model(srcs: &[Src], now: u64, rule: Rule) -> Verdict {
     let mut readings = std::vec::Vec::new();
     for s in srcs {
@@ -166,6 +170,8 @@ fn model(srcs: &[Src], now: u64, rule: Rule) -> Verdict {
                 let fresh = if ts <= now { now - ts <= rule.max_age } else { ts - now <= 60 };
                 let status = if p <= 0 {
                     ReadingStatus::Missing
+                } else if p > ABSURD_ABOVE {
+                    ReadingStatus::Outlier
                 } else if fresh {
                     ReadingStatus::Used
                 } else {
@@ -279,6 +285,15 @@ fn any_price(r: &mut Rng) -> i128 {
     }
 }
 
+/// A raw reading no market could give, in any feed's decimals: from 10^20 up to i128::MAX.
+fn absurd(r: &mut Rng) -> i128 {
+    match r.below(4) {
+        0 => i128::MAX,
+        1 => i128::MAX - r.range(0, 1_000_000),
+        _ => 10i128.pow(20 + r.below(18) as u32) * r.range(1, 17),
+    }
+}
+
 fn any_case(r: &mut Rng, now: u64) -> (std::vec::Vec<Src>, Rule) {
     let n = 1 + r.below(5) as usize;
     let rule = Rule {
@@ -294,7 +309,8 @@ fn any_case(r: &mut Rng, now: u64) -> (std::vec::Vec<Src>, Rule) {
                 1 => Kind::Broken,
                 _ => Kind::Says,
             };
-            Src { kind, decimals, price: raw(any_price(r), decimals), ts: stamp(r, now, rule.max_age) }
+            let price = if r.chance(8) { absurd(r) } else { raw(any_price(r), decimals) };
+            Src { kind, decimals, price, ts: stamp(r, now, rule.max_age) }
         })
         .collect();
     (srcs, rule)
@@ -346,16 +362,17 @@ fn a_lying_minority_can_neither_move_nor_stop_the_price() {
             let decimals = r.pick(&[14, 18]);
             srcs.push(Src { kind: Kind::Says, decimals, price: raw(r.range(lo, hi), decimals), ts: T0 - r.below(3_600) });
         }
-        // liars say anything, fresh, in any decimals
+        // liars say anything, fresh, in any decimals, up to the largest number a feed can send
         for _ in honest..n {
             let decimals = r.pick(&[6, 7, 8, 14, 18]);
-            let lie = match r.below(4) {
-                0 => r.range(1, usd(0.5)),
-                1 => r.range(lo - lo / 10, hi + hi / 10),
-                2 => r.range(usd(2.0), usd(1_000_000.0)),
-                _ => r.range(lo, hi) / 2,
+            let lie = match r.below(5) {
+                0 => raw(r.range(1, usd(0.5)), decimals),
+                1 => raw(r.range(lo - lo / 10, hi + hi / 10), decimals),
+                2 => raw(r.range(usd(2.0), usd(1_000_000.0)), decimals),
+                3 => raw(r.range(lo, hi) / 2, decimals),
+                _ => absurd(&mut r),
             };
-            srcs.push(Src { kind: Kind::Says, decimals, price: raw(lie, decimals).max(1), ts: T0 });
+            srcs.push(Src { kind: Kind::Says, decimals, price: lie.max(1), ts: T0 });
         }
         // the liars may sit anywhere in the list
         let k = r.below(n as u64) as usize;
@@ -367,25 +384,38 @@ fn a_lying_minority_can_neither_move_nor_stop_the_price() {
     }
 }
 
-/// The same promise for absurd lies. It fails on the deployed contract: a reading above about
-/// 1.7e34 (14 decimals, so $1.7e20) overflows `dev * 10_000` in the outlier check, `health`
-/// traps, and no guard on that market can fire while the lie stands. No coins move, and owners
-/// can still cancel. See "Known limits" in docs/threat-model.md.
-/// Run it with `cargo test -p tripwire --test random -- --ignored`.
+/// The same promise at the very edge: one feed sending the largest numbers there are. The first
+/// contract failed here: a reading above about 1.7e34 overflowed `dev * 10_000` in the outlier
+/// check, so `health` trapped and no guard on that market could fire while the lie stood.
+/// Since `MAX_PRICE`, such a reading is an outlier from the start, with or without the
+/// deviation check; and when every feed sends one, the price is only unsure.
 #[test]
-#[ignore = "known limit of the deployed contract, see docs/threat-model.md"]
 fn even_an_absurd_lie_cannot_stop_the_price() {
     let board = Board::new();
-    for lie in [10i128.pow(34), 2 * 10i128.pow(34), i128::MAX] {
+    let edge = [tripwire::MAX_PRICE, tripwire::MAX_PRICE + 1, 10i128.pow(34), 2 * 10i128.pow(34), i128::MAX];
+    let put = |prices: &[i128], quorum: u32, max_dev_bps: u32| {
         let mut inputs = Vec::new(&board.env);
-        for (i, price) in [ONE, ONE, lie].into_iter().enumerate() {
+        for (i, &price) in prices.iter().enumerate() {
             AnyOracleClient::new(&board.env, &board.feeds[i]).put(&14, &Some(PriceData { price, timestamp: T0 }), &false);
             inputs.push_back(SourceInput { oracle: board.feeds[i].clone(), asset: Asset::Other(symbol_short!("X")) });
         }
         board.env.mock_all_auths();
-        board.tw.set_market(&board.token, &inputs, &2, &3_600, &200);
-        let got = board.tw.try_health(&board.token);
-        assert!(matches!(&got, Ok(Ok(h)) if h.ok && h.price == ONE), "one feed said {lie:e}: {got:?}");
+        board.tw.set_market(&board.token, &inputs, &quorum, &3_600, &max_dev_bps);
+        board.tw.try_health(&board.token)
+    };
+    for lie in edge {
+        for max_dev_bps in [0, 200] {
+            let got = put(&[ONE, ONE, lie], 2, max_dev_bps);
+            assert!(matches!(&got, Ok(Ok(h)) if h.ok && h.price == ONE), "one feed of three said {lie:e} (max_dev {max_dev_bps}): {got:?}");
+        }
+        // two feeds, no deviation check: the lie must not reach the median's sum
+        let got = put(&[lie, ONE], 1, 0);
+        let want = if lie > tripwire::MAX_PRICE { ONE } else { (lie + ONE) / 2 };
+        assert!(matches!(&got, Ok(Ok(h)) if h.ok && h.price == want), "one feed of two said {lie:e}: {got:?}");
+        // every feed lies: no decision, and no trap
+        let got = put(&[lie, lie, lie], 1, 200);
+        let want_ok = lie <= tripwire::MAX_PRICE;
+        assert!(matches!(&got, Ok(Ok(h)) if h.ok == want_ok), "every feed said {lie:e}: {got:?}");
     }
 }
 

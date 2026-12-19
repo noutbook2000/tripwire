@@ -7,7 +7,7 @@ README explains the product; this file says how the code fits together and how t
 
 | What | Where | Command |
 | --- | --- | --- |
-| contract tests (36) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
+| contract tests (37) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
 | contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
 | web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
 | web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
@@ -40,7 +40,7 @@ web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) 
 web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
 web/src/components/Wire.tsx      the red string drawn across the pages
 web/src/components/Chrome.tsx    app bar, toast, Choice (a word that opens a short list), Menu (the wallet list)
-docs/threat-model.md             threats, what stops each, what is left over, known limits
+docs/threat-model.md             threats, what stops each, what is left over, known limits, fixes
 ```
 
 ## The contract in one page
@@ -81,6 +81,9 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - **The price rule has two descriptions.** `health_of` in `lib.rs` and `model()` in
   `tests/random.rs` must agree; a change to one needs the same change to the other, and to
   `docs/threat-model.md` if it moves a limit.
+- **Oracle numbers are hostile.** A feed may send any i128. `health_of` drops a reading above
+  `MAX_PRICE` before it touches any arithmetic; keep every new sum or product behind that check
+  (an unchecked `dev * 10_000` once let one absurd reading stop every guard on its market).
 - **Wallet modules load on demand.** Import Stellar Wallets Kit modules one at a time
   (`@creit.tech/stellar-wallets-kit/modules/<name>`) and only through `import()` in `wallet.ts`;
   the package root pulls in the kit's own modal and every wallet. The kit also installs packages
