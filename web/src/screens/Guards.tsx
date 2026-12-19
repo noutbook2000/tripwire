@@ -444,7 +444,7 @@ export function Guards() {
             placeholder={bal ? amount(bal.dusd, 0) : '0'}
             value={draft.cap}
             onChange={(e) => set({ cap: e.target.value })}
-            style={{ width: `${Math.max(3, (draft.cap || (bal ? amount(bal.dusd, 0) : '0')).length) + 0.6}ch` }}
+            style={{ width: `calc(${Math.max(3, (draft.cap || (bal ? amount(bal.dusd, 0) : '0')).length)}ch + .8em)` }}
           />{' '}
           DUSD. If it stays under{' '}
           <input
@@ -468,7 +468,7 @@ export function Guards() {
                 stepLine(e.key === 'ArrowUp' ? 0.005 : -0.005);
               }
             }}
-            style={{ width: `calc(${Math.max(4, lineShown.length) - 0.5}ch + 8px)` }}
+            style={{ width: `calc(${Math.max(4, lineShown.length) - 0.5}ch + .7em)` }}
           />{' '}
           for{' '}
           <Choice value={draft.confirmSecs} options={[30, 120, 600]} show={wait} onPick={(v) => set({ confirmSecs: v })} label="How long" />,
