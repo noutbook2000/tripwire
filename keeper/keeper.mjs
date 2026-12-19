@@ -11,10 +11,13 @@
 //   node keeper.mjs --tend-demo-pool    put the demo's DUSD/SAFE pool back near one to one first,
 //                                       and every 10 minutes while watching (see demo-pool.mjs;
 //                                       GitHub Actions runs it this way)
+//   node keeper.mjs --tend-demo-feeds   renew demo price feeds nobody has set for two days, first
+//                                       and every 10 minutes while watching (see demo-feeds.mjs)
 //
 // Testnet access, and how the keeper gets an account without keeping a key, is in chain.mjs.
 
 import { dep, EXPLORER, keeper, log, read, send, server, short as shortError, sv, tag } from './chain.mjs';
+import { tendDemoFeeds } from './demo-feeds.mjs';
 import { tendDemoPool } from './demo-pool.mjs';
 
 const TRIPWIRE = dep.tripwire;
@@ -25,6 +28,7 @@ const argv = process.argv.slice(2);
 const forAt = argv.indexOf('--for');
 const RUN_FOR_SECS = forAt >= 0 ? Number(argv[forAt + 1]) || 0 : 0;
 const TEND_POOL = argv.includes('--tend-demo-pool');
+const TEND_FEEDS = argv.includes('--tend-demo-feeds');
 
 // ───────────── one pass ─────────────
 
@@ -99,6 +103,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const TEND_EVERY_SECS = 600;
 
+async function tendFeeds() {
+  try {
+    if (!(await tendDemoFeeds())) once('demo feeds: every demo coin set in the last two days');
+  } catch (e) {
+    log(`demo feeds not tended: ${shortError(e)}`);
+  }
+}
+
 async function tend() {
   try {
     if (!(await tendDemoPool())) once('demo pool within 1% of one SAFE per DUSD');
@@ -114,9 +126,10 @@ let failed = 0;
 let poked = 0;
 let lastLive = -1;
 for (;;) {
-  if (TEND_POOL && Date.now() - tended >= TEND_EVERY_SECS * 1000) {
+  if ((TEND_FEEDS || TEND_POOL) && Date.now() - tended >= TEND_EVERY_SECS * 1000) {
     tended = Date.now();
-    await tend();
+    if (TEND_FEEDS) await tendFeeds(); // first: a guard can only arm or fire on fresh prices
+    if (TEND_POOL) await tend();
   }
   passes++;
   try {

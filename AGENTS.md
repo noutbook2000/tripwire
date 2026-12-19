@@ -28,6 +28,7 @@ deployments/testnet.json         every testnet address; the web app and the keep
 scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh
 keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
+keeper/demo-feeds.mjs            renews demo prices nobody has set for two days (--tend-demo-feeds)
 keeper/chain.mjs                 the keeper's testnet account, reads by simulation, sends
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
@@ -64,7 +65,8 @@ web/src/components/Wire.tsx      the red string drawn across the pages
   read from `env.ledger()` inside such a call no longer matches and the transaction fails
   (test `cancel_signed_earlier_still_lands_ledgers_later`).
 - **The demo feeds are shared.** Anyone can move them and everyone on the demo sees it. Scripts
-  that move them put them back to $1.00.
+  that move them put them back to $1.00. A guard trusts a reading for three days; the keeper's
+  `--tend-demo-feeds` renews any demo price nobody has set for two days.
 - **The demo pool drifts.** Every demo fire sells DUSD into the DUSD/SAFE pool. The keeper's
   `--tend-demo-pool` swaps faucet coins back when it is more than 1% off; without it, demo fires
   start to revert with `SwapShort` (#15) once the pool pays less than the guard's floor.

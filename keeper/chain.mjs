@@ -1,4 +1,4 @@
-// Testnet access shared by the keeper and the demo-pool tender: one account, reads by
+// Testnet access shared by the keeper and the demo tenders (pool, feeds): one account, reads by
 // simulation, and sends that wait for the result.
 //
 // It signs with KEEPER_SECRET when that is set. Otherwise it makes a fresh testnet account and
@@ -22,6 +22,8 @@ export const sv = {
   i128: (v) => nativeToScVal(BigInt(v), { type: 'i128' }),
   addr: (a) => Address.fromString(a).toScVal(),
   addrs: (list) => xdr.ScVal.scvVec(list.map((a) => Address.fromString(a).toScVal())),
+  /** SEP-40 Asset::Stellar(address) */
+  stellarAsset: (a) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Stellar'), Address.fromString(a).toScVal()]),
 };
 
 /** Unit enum variants decode as ['Name']. */

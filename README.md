@@ -189,7 +189,12 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
   market needs none of this. First run, Dec 18: the pool had drifted to 0.945 SAFE per DUSD and
   three runs put it back to 1.000 ([ee90fe02…](https://stellar.expert/explorer/testnet/tx/ee90fe028942de5544444ec3b7f0cb653b097d39dc6f466040e34c6babb3d8e9),
   [aa6b932e…](https://stellar.expert/explorer/testnet/tx/aa6b932e9f065c4bd1c47b946027c80915ab5d71010c67031887b53c9b6cfe96),
-  [43372360…](https://stellar.expert/explorer/testnet/tx/43372360bb81c91d25d33bb4e9e2e79c000b0396585293e5b5ddef6d071d54d7)).
+  [43372360…](https://stellar.expert/explorer/testnet/tx/43372360bb81c91d25d33bb4e9e2e79c000b0396585293e5b5ddef6d071d54d7));
+- and it keeps the demo's prices from going stale ([`keeper/demo-feeds.mjs`](keeper/demo-feeds.mjs)). A
+  guard trusts a reading for three days, so after three quiet days the demo coins would have no
+  price and no guard could arm. When nobody has set a demo coin for two days, the keeper puts its
+  three feeds back to 1.000; when only some of them are that old, it posts their own last price
+  again, so whatever a visitor left (one source lying, a crash) stays as it was.
 
 A recorded run with no page open (Dec 18, 2026, on the first contract): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
@@ -254,6 +259,7 @@ npm ci
 node keeper.mjs            # one pass over all guards
 node keeper.mjs --for 3300 # keep watching for 55 minutes, one pass every 20 seconds
 node keeper.mjs --tend-demo-pool  # also keep the demo pool near one SAFE per DUSD
+node keeper.mjs --tend-demo-feeds # also renew demo prices nobody has set for two days
 ```
 
 | Variable | Default | Meaning |
@@ -290,7 +296,7 @@ contracts/demo-token    SEP-41 token with a public faucet for the demo
 scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
 web/                    monitor, testnet demo, your guards (React, Vite, stellar-sdk, Freighter)
-keeper/                 pokes every live guard and tends the demo pool; run by .github/workflows/keeper.yml
+keeper/                 pokes every live guard and tends the demo pool and prices; run by .github/workflows/keeper.yml
 AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```
 
