@@ -66,7 +66,7 @@ Each promise on the site, and where to check it:
 | One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, `a_lying_minority_can_neither_move_nor_stop_the_price` on 1,500 random cases, and `even_an_absurd_lie_cannot_stop_the_price`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed` and `guards_fire_only_after_the_wait_and_never_below_the_floor` (60 random guards, 1,864 pokes); numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
-| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. It fired two visitors' guards on its own, on the previous contract ([4bb5f0cc…](https://stellar.expert/explorer/testnet/tx/4bb5f0cc67b1bb63b66badbbbecf1d3bcee898b791ef745aa9d915562062eaf2)); see [The keeper](#the-keeper). |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. On the current contract it armed a guard 30 seconds after the price fell and fired it after the 2-minute wait, with no page open ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)); see [The keeper](#the-keeper). |
 
 All 37 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs), the random-input tests in
 [`contracts/tripwire/tests/random.rs`](contracts/tripwire/tests/random.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
@@ -255,6 +255,14 @@ ntfy.sh topics are public. Anyone who knows your address can read your alerts (t
 are public on chain anyway), and anyone can post to your topic. So treat a push as a reason to
 look, not as proof: open its transaction before you act on it. The guard itself never depends on
 alerts; it fires whether you read them or not.
+
+On the current contract, with no page open (Dec 19, 2026): guard #4 (1,000 DUSD at 0.970, a
+2-minute wait) was drawn on the site at 20:09 UTC ([86485e2d…](https://stellar.expert/explorer/testnet/tx/86485e2dc1349d583847116c4967848d7d95f90a778b28c2891df78e58b19c15)).
+At 20:36:06 feeds A and B were set to $0.93. The keeper's account for that run (`GB3V…QKG6`,
+funded by Friendbot at 20:36:31) armed the guard on its first pass, at 20:36:36
+([48ca0e11…](https://stellar.expert/explorer/testnet/tx/48ca0e113acb65cece9d28fa226a73ce7eaaba724453ece6e513da60bfb261f3)), and fired it at 20:38:46, once the wait was over: 1,000 DUSD
+for 995.71 SAFE ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)). The owner's alert topic got
+"armed" and "fired" within two seconds of each. Then the feeds went back to $1.00.
 
 A recorded run with no page open (Dec 18, 2026, on the first contract): feeds A and B set to $0.93, then the keeper
 armed guards #7 and #8 ([7071de41…](https://stellar.expert/explorer/testnet/tx/7071de41669b45992ab7003bba0801103489fc43f1e8eba9120350cab4154346),
