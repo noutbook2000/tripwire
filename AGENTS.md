@@ -7,7 +7,7 @@ README explains the product; this file says how the code fits together and how t
 
 | What | Where | Command |
 | --- | --- | --- |
-| contract tests (32) | repo root | `cargo test` |
+| contract tests (36) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
 | contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
 | web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
 | web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
@@ -22,6 +22,7 @@ clean web build on every push. A change is done when all three pass.
 ```
 contracts/tripwire/src/lib.rs    the guard contract: markets, guards, health, poke, fire
 contracts/tripwire/src/test.rs   its tests, with a mock router that has Soroswap's auth flow
+contracts/tripwire/tests/random.rs  random-input tests: the price rule against a plain model, liars, guards over many steps
 contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for the demo
 contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
 deployments/testnet.json         every testnet address; the web app and the keeper import it
@@ -38,6 +39,7 @@ web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper pos
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
 web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
 web/src/components/Wire.tsx      the red string drawn across the pages
+docs/threat-model.md             threats, what stops each, what is left over, known limits
 ```
 
 ## The contract in one page
@@ -75,5 +77,8 @@ web/src/components/Wire.tsx      the red string drawn across the pages
 - **Alerts are a courtesy, not a source of truth.** ntfy.sh topics are public and anyone can post
   to one, so every alert links its transaction and nothing reads alerts back. ntfy.sh refuses
   posts that carry a browser `Origin` (HTTP 403), so only the keeper posts; the page only links.
+- **The price rule has two descriptions.** `health_of` in `lib.rs` and `model()` in
+  `tests/random.rs` must agree; a change to one needs the same change to the other, and to
+  `docs/threat-model.md` if it moves a limit.
 - **No secrets in the repository.** No `.env` is needed to run anything. The keeper funds a fresh
   testnet account through Friendbot when `KEEPER_SECRET` is not set.

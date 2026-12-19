@@ -63,12 +63,13 @@ Each promise on the site, and where to check it:
 | Claim | Check |
 | --- | --- |
 | Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([ac3b4b3b…](https://stellar.expert/explorer/testnet/tx/ac3b4b3b9a53684e8eede0ba5187d98a871190173075f9bf7f7736efc05aef3f)); coins move inside the firing transaction ([8ee14d0a…](https://stellar.expert/explorer/testnet/tx/8ee14d0a673c6b8aba28193c9732fb7e9ad9ec45b87a424a2a8ca21a582247c2)); `cancel_guard` sets the allowance back to zero ([da47005e…](https://stellar.expert/explorer/testnet/tx/da47005e606b0c6ca872283343851434ddbb3022949779706d3ff7c8287cb288)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
-| One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`. |
-| A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Test `a_bad_pool_price_reverts_and_keeps_the_guard_armed`; numbers in the [recorded run](docs/testnet-run.md). |
+| One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, and `a_lying_minority_can_neither_move_nor_stop_the_price` on 1,500 random cases. |
+| A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed` and `guards_fire_only_after_the_wait_and_never_below_the_floor` (60 random guards, 1,864 pokes); numbers in the [recorded run](docs/testnet-run.md). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
 | No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. It fired two visitors' guards on its own ([4bb5f0cc…](https://stellar.expert/explorer/testnet/tx/4bb5f0cc67b1bb63b66badbbbecf1d3bcee898b791ef745aa9d915562062eaf2)); see [The keeper](#the-keeper). |
 
-All 32 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
+All 36 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs), the random-input tests in
+[`contracts/tripwire/tests/random.rs`](contracts/tripwire/tests/random.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
 
 ## How it works
 
@@ -102,6 +103,11 @@ holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap poo
   the trigger.
 - **Bounded execution.** Cap, slippage limit (max 10%), tip (max 1%) and allowance expiry are
   all set by the holder.
+
+What can still go wrong, what is left over and how each rule is tested:
+[docs/threat-model.md](docs/threat-model.md). It includes one known limit the random tests found:
+a feed reporting an absurd price (above $10^20) can stop a guard from firing while it stands,
+though no coins move and cancel still works.
 
 ## On testnet
 
@@ -285,7 +291,8 @@ browser's local storage, per site; Freighter must be set to Testnet.
 ### Contracts
 
 ```bash
-cargo test                              # 32 unit tests: tripwire, demo-oracle, demo-token
+cargo test                              # 36 tests: tripwire (22 unit, 4 random-input), demo-oracle, demo-token
+TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release   # a longer random run, about 4 min
 stellar contract build                  # wasm in target/wasm32v1-none/release/
 ```
 
@@ -341,6 +348,7 @@ scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
 deployments/            testnet addresses
 web/                    monitor, testnet demo, your guards, wallet check (React, Vite, stellar-sdk, Freighter)
 keeper/                 pokes every live guard, sends alerts, tends the demo pool and prices; run by .github/workflows/keeper.yml
+docs/                   threat model, recorded testnet run, pictures
 AGENTS.md               how the code fits together, commands, rules that are easy to break
 ```
 

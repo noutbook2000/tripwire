@@ -1,0 +1,638 @@
+//! Random-input tests. The unit tests in `src/test.rs` check chosen cases; these generate thousands
+//! of oracle readings and price paths and check every one of them against:
+//!
+//! - a plain model of the price rule, written apart from the contract (`model`);
+//! - the promises in the README: a lying minority of oracles can neither move the price outside
+//!   the honest range nor stop a decision, and the order of the sources doesn't matter;
+//! - a model of the guard: it fires only after the price has stayed under the line for the whole
+//!   wait, swaps at no worse than the oracle price minus the slippage limit, moves no more than the
+//!   cap, and changes nothing when the swap fails.
+//!
+//! The runs are reproducible: every case comes from a seed, printed when a case fails.
+//! More cases: `TRIPWIRE_CASES=20000 cargo test -p tripwire --test random --release`.
+
+use demo_oracle::{Asset as OAsset, DemoOracle, DemoOracleClient};
+use soroban_sdk::{
+    contract, contractimpl, symbol_short,
+    testutils::{Address as _, EnvTestConfig, Ledger, MockAuth, MockAuthInvoke},
+    token::{StellarAssetClient, TokenClient},
+    vec, Address, Env, IntoVal, Vec,
+};
+use tripwire::{
+    Asset, GuardState, Health, NewGuard, Outcome, PokeResult, PriceData, ReadingStatus, SourceInput, Tripwire, TripwireClient,
+    ONE,
+};
+
+const T0: u64 = 1_800_000_000;
+const UNIT: i128 = 10_000_000;
+
+fn cases(default: u64) -> u64 {
+    std::env::var("TRIPWIRE_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn env() -> Env {
+    let env = Env::new_with_config(EnvTestConfig { capture_snapshot_at_drop: false });
+    env.cost_estimate().budget().reset_unlimited();
+    env.ledger().set_timestamp(T0);
+    env.ledger().set_sequence_number(1_000);
+    env
+}
+
+// ───────────────────────────── a seeded generator ─────────────────────────────
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    fn next(&mut self) -> u64 {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn chance(&mut self, pct: u64) -> bool {
+        self.below(100) < pct
+    }
+    fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+        xs[self.below(xs.len() as u64) as usize]
+    }
+    /// Uniform in lo..=hi.
+    fn range(&mut self, lo: i128, hi: i128) -> i128 {
+        lo + (self.next() as i128).rem_euclid(hi - lo + 1)
+    }
+}
+
+/// Dollars (as a fraction of ONE) to 14-decimal fixed point.
+fn usd(x: f64) -> i128 {
+    (x * ONE as f64) as i128
+}
+
+// ───────────────────────────── an oracle that says anything ─────────────────────────────
+
+/// A SEP-40 feed whose next answer the test sets directly: any price, any timestamp, any
+/// decimals, nothing at all, or a failing call.
+#[contract]
+pub struct AnyOracle;
+
+#[contractimpl]
+impl AnyOracle {
+    pub fn put(env: Env, decimals: u32, reading: Option<PriceData>, broken: bool) {
+        let s = env.storage().instance();
+        s.set(&symbol_short!("d"), &decimals);
+        s.set(&symbol_short!("b"), &broken);
+        match reading {
+            Some(r) => s.set(&symbol_short!("p"), &r),
+            None => s.remove(&symbol_short!("p")),
+        }
+    }
+    pub fn decimals(env: Env) -> u32 {
+        env.storage().instance().get(&symbol_short!("d")).unwrap_or(14)
+    }
+    pub fn lastprice(env: Env, _asset: Asset) -> Option<PriceData> {
+        if env.storage().instance().get(&symbol_short!("b")).unwrap_or(false) {
+            panic!("feed down");
+        }
+        env.storage().instance().get(&symbol_short!("p"))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    /// Answers with `price` and `ts`.
+    Says,
+    /// Answers with no price.
+    Silent,
+    /// The call fails.
+    Broken,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Src {
+    kind: Kind,
+    decimals: u32,
+    /// The raw price in the feed's own decimals.
+    price: i128,
+    /// Seconds, or milliseconds for some feeds.
+    ts: u64,
+}
+
+/// 14-decimal price to the feed's own decimals (truncating, as a feed would).
+fn raw(p14: i128, decimals: u32) -> i128 {
+    if decimals <= 14 {
+        p14 / 10i128.pow(14 - decimals)
+    } else {
+        p14 * 10i128.pow(decimals - 14)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Rule {
+    quorum: u32,
+    max_age: u64,
+    max_dev_bps: u32,
+}
+
+// ───────────────────────────── the model ─────────────────────────────
+
+#[derive(Debug, PartialEq)]
+struct Verdict {
+    price: i128,
+    used: u32,
+    ok: bool,
+    /// Status, price and timestamp of each reading, in source order.
+    readings: std::vec::Vec<(ReadingStatus, i128, u64)>,
+}
+
+/// The price rule as the README states it, written without looking at the contract's loops:
+/// drop missing and stale readings, drop those further than max_dev from the median of the rest,
+/// and take the median of what is left if at least `quorum` remain.
+fn model(srcs: &[Src], now: u64, rule: Rule) -> Verdict {
+    let mut readings = std::vec::Vec::new();
+    for s in srcs {
+        let r = match s.kind {
+            Kind::Says if s.price > 0 => {
+                let ts = if s.ts > 100_000_000_000 { s.ts / 1_000 } else { s.ts };
+                let p = if s.decimals <= 14 {
+                    s.price.checked_mul(10i128.pow(14 - s.decimals)).unwrap_or(0)
+                } else {
+                    s.price / 10i128.pow(s.decimals - 14)
+                };
+                let fresh = if ts <= now { now - ts <= rule.max_age } else { ts - now <= 60 };
+                let status = if p <= 0 {
+                    ReadingStatus::Missing
+                } else if fresh {
+                    ReadingStatus::Used
+                } else {
+                    ReadingStatus::Stale
+                };
+                (status, p, ts)
+            }
+            _ => (ReadingStatus::Missing, 0, 0),
+        };
+        readings.push(r);
+    }
+    let med = |xs: &mut std::vec::Vec<i128>| -> i128 {
+        xs.sort();
+        let n = xs.len();
+        match n {
+            0 => 0,
+            _ if n % 2 == 1 => xs[n / 2],
+            _ => (xs[n / 2 - 1] + xs[n / 2]) / 2,
+        }
+    };
+    let mut fresh: std::vec::Vec<i128> = readings.iter().filter(|r| r.0 == ReadingStatus::Used).map(|r| r.1).collect();
+    let m0 = med(&mut fresh);
+    let mut kept = std::vec::Vec::new();
+    for r in readings.iter_mut() {
+        if r.0 != ReadingStatus::Used {
+            continue;
+        }
+        let far = rule.max_dev_bps > 0 && (r.1 - m0).abs() * 10_000 > m0 * rule.max_dev_bps as i128;
+        if far {
+            r.0 = ReadingStatus::Outlier;
+        } else {
+            kept.push(r.1);
+        }
+    }
+    let used = kept.len() as u32;
+    let ok = used >= rule.quorum && used > 0;
+    Verdict { price: if ok { med(&mut kept) } else { 0 }, used, ok, readings }
+}
+
+// ───────────────────────────── the contract side ─────────────────────────────
+
+struct Board {
+    env: Env,
+    tw: TripwireClient<'static>,
+    feeds: std::vec::Vec<Address>,
+    token: Address,
+}
+
+impl Board {
+    fn new() -> Board {
+        let env = env();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let router = Address::generate(&env);
+        let tw = TripwireClient::new(&env, &env.register(Tripwire, (admin, router)));
+        let feeds = (0..5).map(|_| env.register(AnyOracle, ())).collect();
+        let token = Address::generate(&env);
+        Board { env, tw, feeds, token }
+    }
+
+    /// Sets the feeds to `srcs` (in order), makes them the token's market, and asks for its health.
+    fn health(&self, srcs: &[Src], rule: Rule) -> Health {
+        let mut inputs = Vec::new(&self.env);
+        for (i, s) in srcs.iter().enumerate() {
+            let reading = match s.kind {
+                Kind::Says => Some(PriceData { price: s.price, timestamp: s.ts }),
+                _ => None,
+            };
+            AnyOracleClient::new(&self.env, &self.feeds[i]).put(&s.decimals, &reading, &matches!(s.kind, Kind::Broken));
+            inputs.push_back(SourceInput { oracle: self.feeds[i].clone(), asset: Asset::Other(symbol_short!("X")) });
+        }
+        self.env.mock_all_auths();
+        self.tw.set_market(&self.token, &inputs, &rule.quorum, &rule.max_age, &rule.max_dev_bps);
+        self.tw.health(&self.token)
+    }
+}
+
+fn verdict(h: &Health) -> Verdict {
+    Verdict {
+        price: h.price,
+        used: h.used,
+        ok: h.ok,
+        readings: h.readings.iter().map(|r| (r.status, r.price, r.timestamp)).collect(),
+    }
+}
+
+/// A timestamp for a reading of the given freshness, sometimes in milliseconds.
+fn stamp(r: &mut Rng, now: u64, max_age: u64) -> u64 {
+    let s = match r.below(6) {
+        0 | 1 => now - r.below(max_age + 1),          // fresh
+        2 => now - max_age,                           // fresh, at the limit
+        3 => now - max_age - 1 - r.below(100_000),    // stale
+        4 => now + 1 + r.below(60),                   // a little ahead: clocks differ
+        _ => now + 61 + r.below(10_000),              // too far ahead
+    };
+    if r.chance(20) {
+        s * 1_000
+    } else {
+        s
+    }
+}
+
+/// A plausible-to-absurd price, in 14 decimals: near the peg most of the time, sometimes far off.
+fn any_price(r: &mut Rng) -> i128 {
+    match r.below(10) {
+        0..=5 => r.range(usd(0.80), usd(1.20)),
+        6 => r.range(usd(0.99), usd(1.01)),
+        7 => r.range(1, usd(0.01)),
+        8 => r.range(usd(1.5), usd(1_000_000.0)),
+        _ => r.range(-usd(1.0), 0),
+    }
+}
+
+fn any_case(r: &mut Rng, now: u64) -> (std::vec::Vec<Src>, Rule) {
+    let n = 1 + r.below(5) as usize;
+    let rule = Rule {
+        quorum: 1 + r.below(n as u64) as u32,
+        max_age: r.pick(&[60, 3_600, 86_400]),
+        max_dev_bps: r.pick(&[0, 50, 200, 1_000, 5_000]),
+    };
+    let srcs = (0..n)
+        .map(|_| {
+            let decimals = r.pick(&[0, 6, 7, 8, 14, 18]);
+            let kind = match r.below(10) {
+                0 => Kind::Silent,
+                1 => Kind::Broken,
+                _ => Kind::Says,
+            };
+            Src { kind, decimals, price: raw(any_price(r), decimals), ts: stamp(r, now, rule.max_age) }
+        })
+        .collect();
+    (srcs, rule)
+}
+
+// ───────────────────────────── the price rule ─────────────────────────────
+
+#[test]
+fn health_matches_the_model_and_ignores_source_order() {
+    let mut board = Board::new();
+    for seed in 0..cases(1_500) {
+        if seed % 250 == 249 {
+            board = Board::new(); // keep each environment small
+        }
+        let mut r = Rng::new(seed);
+        let (srcs, rule) = any_case(&mut r, T0);
+        let want = model(&srcs, T0, rule);
+        let got = verdict(&board.health(&srcs, rule));
+        assert_eq!(got, want, "seed {seed}: {srcs:?} {rule:?}");
+
+        // the same sources in another order: same price, same verdict
+        let mut turned = srcs.clone();
+        turned.rotate_left(r.below(srcs.len() as u64) as usize);
+        turned.reverse();
+        let h = board.health(&turned, rule);
+        assert_eq!((h.price, h.used, h.ok), (want.price, want.used, want.ok), "seed {seed}: order changed the verdict");
+    }
+}
+
+#[test]
+fn a_lying_minority_can_neither_move_nor_stop_the_price() {
+    let mut board = Board::new();
+    for seed in 0..cases(1_500) {
+        if seed % 250 == 249 {
+            board = Board::new();
+        }
+        let mut r = Rng::new(1_000_000 + seed);
+        let n = 1 + r.below(5) as usize;
+        let honest = n / 2 + 1 + r.below((n - n / 2) as u64) as usize; // a strict majority
+        let max_dev_bps = r.pick(&[50u32, 200, 1_000]);
+        let rule = Rule { quorum: 1 + r.below(honest as u64) as u32, max_age: 3_600, max_dev_bps };
+
+        // honest feeds agree within the deviation limit, around wherever the coin really is
+        let lo = r.range(usd(0.50), usd(1.20));
+        let hi = lo + r.range(0, lo * max_dev_bps as i128 / 10_000);
+        let mut srcs = std::vec::Vec::new();
+        for _ in 0..honest {
+            // 14 or 18 decimals: no rounding, so the honest range is exact
+            let decimals = r.pick(&[14, 18]);
+            srcs.push(Src { kind: Kind::Says, decimals, price: raw(r.range(lo, hi), decimals), ts: T0 - r.below(3_600) });
+        }
+        // liars say anything, fresh, in any decimals
+        for _ in honest..n {
+            let decimals = r.pick(&[6, 7, 8, 14, 18]);
+            let lie = match r.below(4) {
+                0 => r.range(1, usd(0.5)),
+                1 => r.range(lo - lo / 10, hi + hi / 10),
+                2 => r.range(usd(2.0), usd(1_000_000.0)),
+                _ => r.range(lo, hi) / 2,
+            };
+            srcs.push(Src { kind: Kind::Says, decimals, price: raw(lie, decimals).max(1), ts: T0 });
+        }
+        // the liars may sit anywhere in the list
+        let k = r.below(n as u64) as usize;
+        srcs.rotate_left(k);
+
+        let h = board.health(&srcs, rule);
+        assert!(h.ok, "seed {seed}: {} honest of {n} feeds, quorum {}, yet no decision", honest, rule.quorum);
+        assert!(lo <= h.price && h.price <= hi, "seed {seed}: price {} left the honest range {lo}..{hi}", h.price);
+    }
+}
+
+/// The same promise for absurd lies. It fails on the deployed contract: a reading above about
+/// 1.7e34 (14 decimals, so $1.7e20) overflows `dev * 10_000` in the outlier check, `health`
+/// traps, and no guard on that market can fire while the lie stands. No coins move, and owners
+/// can still cancel. See "Known limits" in docs/threat-model.md.
+/// Run it with `cargo test -p tripwire --test random -- --ignored`.
+#[test]
+#[ignore = "known limit of the deployed contract, see docs/threat-model.md"]
+fn even_an_absurd_lie_cannot_stop_the_price() {
+    let board = Board::new();
+    for lie in [10i128.pow(34), 2 * 10i128.pow(34), i128::MAX] {
+        let mut inputs = Vec::new(&board.env);
+        for (i, price) in [ONE, ONE, lie].into_iter().enumerate() {
+            AnyOracleClient::new(&board.env, &board.feeds[i]).put(&14, &Some(PriceData { price, timestamp: T0 }), &false);
+            inputs.push_back(SourceInput { oracle: board.feeds[i].clone(), asset: Asset::Other(symbol_short!("X")) });
+        }
+        board.env.mock_all_auths();
+        board.tw.set_market(&board.token, &inputs, &2, &3_600, &200);
+        let got = board.tw.try_health(&board.token);
+        assert!(matches!(&got, Ok(Ok(h)) if h.ok && h.price == ONE), "one feed said {lie:e}: {got:?}");
+    }
+}
+
+#[test]
+fn stale_missing_and_failing_feeds_never_count() {
+    let mut board = Board::new();
+    for seed in 0..cases(800) {
+        if seed % 250 == 249 {
+            board = Board::new();
+        }
+        let mut r = Rng::new(2_000_000 + seed);
+        let (srcs, rule) = any_case(&mut r, T0);
+        let h = board.health(&srcs, rule);
+        for (i, s) in srcs.iter().enumerate() {
+            let st = h.readings.get(i as u32).unwrap().status;
+            let ts = if s.ts > 100_000_000_000 { s.ts / 1_000 } else { s.ts };
+            let too_old = ts < T0 && T0 - ts > rule.max_age;
+            let too_new = ts > T0 + 60;
+            if !matches!(s.kind, Kind::Says) || s.price <= 0 || too_old || too_new {
+                assert!(st != ReadingStatus::Used, "seed {seed}: source {i} ({s:?}) was used");
+            }
+        }
+        assert!(h.used <= srcs.len() as u32);
+        assert_eq!(h.ok, h.used >= rule.quorum && h.used > 0, "seed {seed}");
+    }
+}
+
+// ───────────────────────────── the guard ─────────────────────────────
+
+/// A stand-in for the Soroswap router with the same auth flow (see src/test.rs), paying out at a
+/// rate the test sets.
+#[contract]
+pub struct Router;
+
+#[contractimpl]
+impl Router {
+    pub fn set_rate(env: Env, num: i128, den: i128) {
+        env.storage().instance().set(&symbol_short!("num"), &num);
+        env.storage().instance().set(&symbol_short!("den"), &den);
+    }
+    pub fn router_pair_for(env: Env, _a: Address, _b: Address) -> Address {
+        env.current_contract_address()
+    }
+    pub fn router_get_amounts_out(env: Env, amount_in: i128, _path: Vec<Address>) -> Vec<i128> {
+        vec![&env, amount_in, Self::out(&env, amount_in)]
+    }
+    pub fn swap_exact_tokens_for_tokens(
+        env: Env,
+        amount_in: i128,
+        amount_out_min: i128,
+        path: Vec<Address>,
+        to: Address,
+        deadline: u64,
+    ) -> Vec<i128> {
+        to.require_auth();
+        assert!(env.ledger().timestamp() <= deadline, "expired");
+        let out = Self::out(&env, amount_in);
+        assert!(out >= amount_out_min, "insufficient output");
+        let me = env.current_contract_address();
+        TokenClient::new(&env, &path.get(0).unwrap()).transfer(&to, &me, &amount_in);
+        TokenClient::new(&env, &path.get(path.len() - 1).unwrap()).transfer(&me, &to, &out);
+        vec![&env, amount_in, out]
+    }
+    fn out(env: &Env, amount_in: i128) -> i128 {
+        let num: i128 = env.storage().instance().get(&symbol_short!("num")).unwrap_or(1);
+        let den: i128 = env.storage().instance().get(&symbol_short!("den")).unwrap_or(1);
+        amount_in * num / den
+    }
+}
+
+/// What the test believes about the guard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Expect {
+    Watching,
+    Armed(u64),
+    Fired,
+}
+
+#[test]
+fn guards_fire_only_after_the_wait_and_never_below_the_floor() {
+    let mut pokes = 0;
+    let mut fired = 0;
+    let mut reverted = 0;
+    for seed in 0..cases(60) {
+        let mut r = Rng::new(3_000_000 + seed);
+        let env = env();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let feed_admin = Address::generate(&env);
+        let owner = Address::generate(&env);
+        let keeper = Address::generate(&env);
+        let issuer = Address::generate(&env);
+        let watch = env.register_stellar_asset_contract_v2(issuer.clone()).address();
+        let exit = env.register_stellar_asset_contract_v2(issuer).address();
+        let router_id = env.register(Router, ());
+        let router = RouterClient::new(&env, &router_id);
+        StellarAssetClient::new(&env, &exit).mint(&router_id, &(10_000_000 * UNIT));
+        let feeds: std::vec::Vec<DemoOracleClient> = (0..3)
+            .map(|_| {
+                let id = env.register(DemoOracle, (feed_admin.clone(), OAsset::Other(symbol_short!("USD")), 14u32, 300u32, false));
+                DemoOracleClient::new(&env, &id)
+            })
+            .collect();
+        let tw_id = env.register(Tripwire, (admin, router_id.clone()));
+        let tw = TripwireClient::new(&env, &tw_id);
+        let set = |i: usize, token: &Address, p: i128| {
+            env.mock_all_auths();
+            feeds[i].set_price(&feed_admin, &OAsset::Stellar(token.clone()), &p);
+        };
+        for t in [&watch, &exit] {
+            for i in 0..3 {
+                set(i, t, ONE);
+            }
+            let mut src = Vec::new(&env);
+            for f in feeds.iter() {
+                src.push_back(SourceInput { oracle: f.address.clone(), asset: Asset::Stellar(t.clone()) });
+            }
+            tw.set_market(t, &src, &2, &600, &200);
+        }
+        let balance = r.range(1, 2_000) * UNIT;
+        StellarAssetClient::new(&env, &watch).mint(&owner, &balance);
+
+        let g = NewGuard {
+            watch: watch.clone(),
+            exit: exit.clone(),
+            path: vec![&env, watch.clone(), exit.clone()],
+            trigger: r.range(usd(0.90), usd(0.99)),
+            confirm_secs: r.pick(&[0, 30, 120, 600]),
+            max_slippage_bps: r.pick(&[100, 300, 500]),
+            tip_bps: r.pick(&[0, 10, 50]),
+            cap: r.range(1, 2_000) * UNIT,
+            expiration_ledger: 100_000,
+        };
+        let id = tw.create_guard(&owner, &g);
+
+        let mut expect = Expect::Watching;
+        let mut level = ONE; // where the honest feeds are
+        for step in 0..40 {
+            // time passes, prices move
+            let dt = r.pick(&[0u64, 5, 20, 60, 200, 700]);
+            let l = env.ledger().get();
+            env.ledger().set_timestamp(l.timestamp + dt);
+            env.ledger().set_sequence_number(l.sequence_number + (dt / 5) as u32 + 1);
+            if r.chance(70) {
+                level = (level + r.range(-usd(0.04), usd(0.04))).clamp(usd(0.80), usd(1.05));
+                for i in 0..3 {
+                    if r.chance(85) {
+                        set(i, &watch, (level + r.range(-usd(0.003), usd(0.003))).max(1));
+                    }
+                }
+                if r.chance(15) {
+                    set(r.below(3) as usize, &watch, r.range(1, usd(3.0))); // one feed lies
+                }
+            }
+            if r.chance(30) {
+                let e = if r.chance(25) { r.range(usd(0.80), usd(1.00)) } else { ONE };
+                for i in 0..3 {
+                    set(i, &exit, e);
+                }
+            }
+            router.set_rate(&r.range(800, 1_050), &1_000);
+
+            // what should happen, from the contract's own reads
+            let now = env.ledger().timestamp();
+            let hw = tw.health(&watch);
+            let he = tw.health(&exit);
+            let owner_watch = TokenClient::new(&env, &watch).balance(&owner);
+            let owner_exit = TokenClient::new(&env, &exit).balance(&owner);
+            let keeper_exit = TokenClient::new(&env, &exit).balance(&keeper);
+
+            env.mock_auths(&[MockAuth {
+                address: &keeper,
+                invoke: &MockAuthInvoke { contract: &tw_id, fn_name: "poke", args: (id, keeper.clone()).into_val(&env), sub_invokes: &[] },
+            }]);
+            let got = tw.try_poke(&id, &keeper);
+            pokes += 1;
+            let ctx = format!("seed {seed} step {step}: {expect:?}, price {} ok {}, exit {} ok {}, now {now}", hw.price, hw.ok, he.price, he.ok);
+
+            if expect == Expect::Fired {
+                assert!(got.is_err(), "{ctx}: a fired guard was poked again");
+                break;
+            }
+            let wants_fire = hw.ok
+                && hw.price < g.trigger
+                && match expect {
+                    Expect::Watching => g.confirm_secs == 0,
+                    Expect::Armed(at) => now >= at + g.confirm_secs,
+                    Expect::Fired => false,
+                };
+            if wants_fire {
+                let amount = owner_watch.min(g.cap);
+                let fair = amount * hw.price / he.price.max(1);
+                let min_out = fair * (10_000 - g.max_slippage_bps as i128) / 10_000;
+                let out = router.router_get_amounts_out(&amount, &g.path).get(1).unwrap();
+                let can = he.ok && he.price >= g.trigger && amount > 0 && out >= min_out;
+                if can {
+                    assert_eq!(got, Ok(Ok(PokeResult::Fired)), "{ctx}");
+                    let tip = out * g.tip_bps as i128 / 10_000;
+                    assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch - amount, "{ctx}: moved more than the cap");
+                    assert_eq!(TokenClient::new(&env, &exit).balance(&owner), owner_exit + out - tip, "{ctx}: owner paid wrong");
+                    assert_eq!(TokenClient::new(&env, &exit).balance(&keeper), keeper_exit + tip, "{ctx}: keeper paid wrong");
+                    assert!(out >= min_out, "{ctx}: swapped below the floor");
+                    let gd = tw.guard(&id);
+                    assert_eq!(gd.state, GuardState::Fired, "{ctx}");
+                    assert!(matches!(gd.outcome, Outcome::Fired(f) if f.amount_in == amount && f.price == hw.price), "{ctx}");
+                    expect = Expect::Fired;
+                    fired += 1;
+                } else {
+                    // a failed swap changes nothing: no coins move, the guard stays as it was
+                    assert!(got.is_err(), "{ctx}: should have reverted");
+                    assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}");
+                    let st = tw.guard(&id).state;
+                    assert_eq!(st, if matches!(expect, Expect::Armed(_)) { GuardState::Armed } else { GuardState::Watching }, "{ctx}");
+                    reverted += 1;
+                }
+                continue;
+            }
+            let want = if !hw.ok {
+                PokeResult::Unsure
+            } else if hw.price >= g.trigger {
+                match expect {
+                    Expect::Armed(_) => {
+                        expect = Expect::Watching;
+                        PokeResult::Disarmed
+                    }
+                    _ => PokeResult::Healthy,
+                }
+            } else {
+                match expect {
+                    Expect::Watching => {
+                        expect = Expect::Armed(now);
+                        PokeResult::Armed
+                    }
+                    _ => PokeResult::Waiting,
+                }
+            };
+            assert_eq!(got, Ok(Ok(want)), "{ctx}");
+            assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}: coins moved without firing");
+            let gd = tw.guard(&id);
+            match expect {
+                Expect::Watching => assert_eq!((gd.state, gd.armed_at), (GuardState::Watching, 0), "{ctx}"),
+                Expect::Armed(at) => assert_eq!((gd.state, gd.armed_at), (GuardState::Armed, at), "{ctx}"),
+                Expect::Fired => unreachable!(),
+            }
+        }
+    }
+    // the generator must reach both outcomes, or the test proves little
+    println!("{pokes} pokes: {fired} fired, {reverted} refused to swap");
+    assert!(fired > 0 && reverted > 0, "fired {fired}, reverted {reverted}");
+}
