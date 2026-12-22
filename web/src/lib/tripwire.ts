@@ -1,5 +1,5 @@
 // The Tripwire contract and the demo pieces on testnet.
-import { rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Address, rpc, scValToNative, xdr, type SorobanDataBuilder } from '@stellar/stellar-sdk';
 import { Chain, ContractError, invoke, sv, type Sent, type Signer } from './soroban';
 import { TESTNET } from './config';
 
@@ -115,6 +115,35 @@ export type NewGuard = {
   days: number;
 };
 
+const SPARE_IDS = 5;
+
+/**
+ * Guard ids go up by one, and a transaction has to name every entry it may write. When someone else
+ * draws first, ours gets the next id, so name a few more: then both go through.
+ */
+function spareIds(data: SorobanDataBuilder) {
+  const ids = data.getReadWrite().flatMap((k) => {
+    const key = k.type === 'contractData' ? scValToNative(k.value.key) : null;
+    return Array.isArray(key) && key[0] === 'Guard' ? [key[1] as bigint] : [];
+  });
+  if (!ids.length) return;
+  const ours = ids.reduce((a, b) => (a > b ? a : b));
+  const keys = Array.from({ length: SPARE_IDS }, (_, i) =>
+    xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(TW).toScAddress(),
+        key: sv.vec([sv.sym('Guard'), sv.u64(ours + BigInt(i + 1))]),
+        durability: xdr.ContractDataDurability.persistent,
+      }),
+    ),
+  );
+  data.appendFootprint([], keys);
+  // the simulation didn't count them: a little more work, and a named guard that exists by then
+  // counts as written in full (about 2 KB)
+  const { instructions, diskReadBytes, writeBytes } = data.build().resources;
+  data.setResources(instructions + 500_000, diskReadBytes, writeBytes + SPARE_IDS * 2_500);
+}
+
 export async function createGuard(w: Signer, p: NewGuard): Promise<Sent> {
   const expiration = (await latestLedger()) + Math.round((p.days * 86_400) / 5);
   const params = sv.struct({
@@ -128,7 +157,7 @@ export async function createGuard(w: Signer, p: NewGuard): Promise<Sent> {
     cap: sv.i128(p.cap),
     expiration_ledger: sv.u32(expiration),
   });
-  return invoke(testnet, w, TW, 'create_guard', [sv.addr(w.address), params]);
+  return invoke(testnet, w, TW, 'create_guard', [sv.addr(w.address), params], spareIds);
 }
 
 export const cancelGuard = (w: Signer, id: bigint) => invoke(testnet, w, TW, 'cancel_guard', [sv.u64(id)]);

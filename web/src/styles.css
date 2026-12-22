@@ -325,6 +325,7 @@ a.purse:hover { color: var(--ink); }
 .gd-h1 { font: 400 clamp(56px, 6.4vw, 112px)/.92 var(--serif); letter-spacing: -.025em; max-width: 10ch; }
 .gd-h1 em { color: var(--wire); }
 .big-num.line { color: var(--wire); text-shadow: 0 0 60px rgba(255, 59, 31, .3); }
+.nb { white-space: nowrap; } /* a word stays with its comma */
 .gd-sentence { margin: 26px 0 0; font: 400 clamp(24px, 2.1vw, 32px)/1.45 var(--serif); max-width: 22em; }
 .gd-sentence.two { font-size: clamp(20px, 1.6vw, 24px); color: var(--ink-2); }
 .gd-red { color: var(--wire); }

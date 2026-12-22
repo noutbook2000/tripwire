@@ -32,7 +32,9 @@ keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-
 keeper/demo-feeds.mjs            renews demo prices nobody has set for two days (--tend-demo-feeds)
 keeper/alerts.mjs                pushes each guard event to ntfy topic tw-<owner> (--alerts)
 keeper/chain.mjs                 the keeper's testnet account, reads by simulation, sends
+keeper/pay.mjs                   pays for a send that costs more than one transaction's fee field can say
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
+web/src/lib/pay.ts               the same for the site: a fee bump paid by a throwaway Friendbot account
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
 web/src/lib/wallet.ts            Freighter, the kit wallets (xBull, Albedo, Hana, Rabet) and the browser test wallet, behind one Signer
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
@@ -81,6 +83,12 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - **The price rule has two descriptions.** `health_of` in `lib.rs` and `model()` in
   `tests/random.rs` must agree; a change to one needs the same change to the other, and to
   `docs/threat-model.md` if it moves a limit.
+- **Testnet can get dear.** When testnet's state outgrows its target, rent climbs thousands of
+  times (since Dec 22, 2026 a guard costs hundreds of XLM). A transaction's own fee field ends at
+  about 429 XLM, so above that, or when the signer can't pay, `pay.ts` and `keeper/pay.mjs` put the
+  signed transaction into a fee bump paid by a throwaway Friendbot account. Keep the two in step.
+- **Guard ids are a shared counter.** `create_guard` names a few ids after its own in the
+  footprint (`spareIds`), so guards drawn at the same moment don't fail.
 - **Oracle numbers are hostile.** A feed may send any i128. `health_of` drops a reading above
   `MAX_PRICE` before it touches any arithmetic; keep every new sum or product behind that check
   (an unchecked `dev * 10_000` once let one absurd reading stop every guard on its market).

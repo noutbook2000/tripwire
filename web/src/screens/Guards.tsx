@@ -480,15 +480,15 @@ export function Guards() {
             style={{ width: `calc(${Math.max(4, lineShown.length) - 0.5}ch + .7em)` }}
           />{' '}
           for{' '}
-          <Choice value={draft.confirmSecs} options={[30, 120, 600]} show={wait} onPick={(v) => set({ confirmSecs: v })} label="How long" />,
+          <span className="nb"><Choice value={draft.confirmSecs} options={[30, 120, 600]} show={wait} onPick={(v) => set({ confirmSecs: v })} label="How long" />,</span>{' '}
           swap it into SAFE.
         </p>
         {more ? (
           <p className="gd-sentence two">
             Accept up to <Choice value={draft.slippageBps} options={[100, 300, 500]} show={(b) => `${b / 100}%`} onPick={(v) => set({ slippageBps: v })} label="Slippage" />{' '}
             under the oracle price, tip the keeper{' '}
-            <Choice value={draft.tipBps} options={[0, 10, 50]} show={(b) => (b ? `${b / 100}%` : 'nothing')} onPick={(v) => set({ tipBps: v })} label="Keeper tip" />, and
-            stop after <Choice value={draft.days} options={[7, 30, 90]} show={(d) => `${d} days`} onPick={(v) => set({ days: v })} label="Expires" />.
+            <span className="nb"><Choice value={draft.tipBps} options={[0, 10, 50]} show={(b) => (b ? `${b / 100}%` : 'nothing')} onPick={(v) => set({ tipBps: v })} label="Keeper tip" />,</span> and
+            stop after <span className="nb"><Choice value={draft.days} options={[7, 30, 90]} show={(d) => `${d} days`} onPick={(v) => set({ days: v })} label="Expires" />.</span>
           </p>
         ) : (
           <button className="btn-text gd-more" onClick={() => setMore(true)}>

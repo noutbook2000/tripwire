@@ -6,11 +6,11 @@
 
 import { readFileSync } from 'node:fs';
 import { Account, Address, Contract, Keypair, nativeToScVal, rpc, scValToNative, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import { assemble, cannotPay, fits, friendbot, INCLUSION, payerFor, wrap } from './pay.mjs';
 
 export const dep = JSON.parse(readFileSync(new URL('../deployments/testnet.json', import.meta.url), 'utf8'));
 export const server = new rpc.Server(process.env.TRIPWIRE_RPC || dep.rpc);
 export const EXPLORER = 'https://stellar.expert/explorer/testnet';
-const FRIENDBOT = 'https://friendbot.stellar.org';
 
 export const keeper = process.env.KEEPER_SECRET ? Keypair.fromSecret(process.env.KEEPER_SECRET) : Keypair.random();
 let funded = Boolean(process.env.KEEPER_SECRET);
@@ -30,7 +30,7 @@ export const sv = {
 export const tag = (v) => (Array.isArray(v) ? v[0] : v);
 
 function call(source, contract, method, args) {
-  return new TransactionBuilder(source, { fee: '10000', networkPassphrase: dep.passphrase })
+  return new TransactionBuilder(source, { fee: INCLUSION.toString(), networkPassphrase: dep.passphrase })
     .addOperation(new Contract(contract).call(method, ...args))
     .setTimeout(120)
     .build();
@@ -45,14 +45,20 @@ export async function read(contract, method, args) {
 
 export async function send(contract, method, args) {
   if (!funded) {
-    const r = await fetch(`${FRIENDBOT}/?addr=${encodeURIComponent(keeper.publicKey())}`);
-    if (!r.ok) throw new Error(`Friendbot refused to fund the keeper (HTTP ${r.status})`);
+    await friendbot(keeper.publicKey());
     funded = true;
     log(`keeper ${keeper.publicKey()} funded by Friendbot`);
   }
-  const tx = await server.prepareTransaction(call(await server.getAccount(keeper.publicKey()), contract, method, args));
+  const raw = call(await server.getAccount(keeper.publicKey()), contract, method, args);
+  const sim = await server.simulateTransaction(raw);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  const cost = BigInt(sim.minResourceFee) + INCLUSION;
+  const payer = fits(cost) ? null : await payerFor(server, dep.passphrase, cost);
+  const tx = assemble(raw, sim);
   tx.sign(keeper);
-  const sent = await server.sendTransaction(tx);
+  let sent = await server.sendTransaction(payer ? wrap(tx, payer) : tx);
+  // the keeper has spent its XLM: the same signed transaction goes again, paid for by someone else
+  if (!payer && cannotPay(sent)) sent = await server.sendTransaction(wrap(tx, await payerFor(server, dep.passphrase, cost)));
   if (sent.status !== 'PENDING') throw new Error(`the network answered ${sent.status}`);
   const done = await server.pollTransaction(sent.hash, { attempts: 40, sleepStrategy: () => 1500 });
   if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`tx ${sent.hash} ended ${done.status}`);

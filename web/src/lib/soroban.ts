@@ -6,9 +6,12 @@ import {
   nativeToScVal,
   rpc,
   scValToNative,
+  type SorobanDataBuilder,
+  Transaction,
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk';
+import { assemble, cannotPay, fits, INCLUSION, payerFor, wrap } from './pay';
 
 // ───────────── ScVal helpers ─────────────
 
@@ -104,6 +107,16 @@ export class ContractError extends Error {
   }
 }
 
+/** The network took the transaction, and it did not go through. */
+export class FailedOnChain extends Error {
+  constructor(
+    readonly hash: string,
+    status: string,
+  ) {
+    super(`Transaction ${hash.slice(0, 8)}… failed on chain (${status}).`);
+  }
+}
+
 // ───────────── writes ─────────────
 
 export type Signer = {
@@ -113,28 +126,34 @@ export type Signer = {
 
 export type Sent = { hash: string; result: unknown };
 
+/** Room in the fee for entries a caller names on top of what the simulation found, in stroops. */
+const WIDER = 1_000_000n;
+
+/** Signs and sends a call. `widen` may name more entries for it to touch than the simulation did. */
 export async function invoke(
   chain: Chain,
   signer: Signer,
   contractId: string,
   method: string,
   args: xdr.ScVal[],
+  widen?: (data: SorobanDataBuilder) => void,
 ): Promise<Sent> {
   const server = chain.server;
   const account = await server.getAccount(signer.address);
-  const raw = new TransactionBuilder(account, { fee: '10000', networkPassphrase: chain.passphrase })
+  const raw = new TransactionBuilder(account, { fee: INCLUSION.toString(), networkPassphrase: chain.passphrase })
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(120)
     .build();
-  let prepared;
-  try {
-    prepared = await server.prepareTransaction(raw);
-  } catch (e) {
-    throw new ContractError(String((e as Error)?.message ?? e));
-  }
-  const signedXdr = await signer.sign(prepared.toXDR(), chain.passphrase);
-  const signed = TransactionBuilder.fromXDR(signedXdr, chain.passphrase);
-  const sent = await server.sendTransaction(signed);
+  const sim = await server.simulateTransaction(raw);
+  if (rpc.Api.isSimulationError(sim)) throw new ContractError(sim.error);
+  widen?.(sim.transactionData);
+  const resources = BigInt(sim.minResourceFee) + (widen ? WIDER : 0n); // what isn't used comes back
+  const cost = resources + INCLUSION;
+  const payer = fits(cost) ? null : await payerFor(chain, cost);
+  const signed = new Transaction(await signer.sign(assemble(raw, sim, resources).toXDR(), chain.passphrase), chain.passphrase);
+  let sent = await server.sendTransaction(payer ? wrap(signed, payer) : signed);
+  // the signer has too little XLM: the same signed transaction goes again, paid for by someone else
+  if (!payer && cannotPay(sent)) sent = await server.sendTransaction(wrap(signed, await payerFor(chain, cost)));
   if (sent.status === 'ERROR' || sent.status === 'TRY_AGAIN_LATER') {
     throw new Error(`The network refused the transaction (${sent.status}). Try again in a few seconds.`);
   }
@@ -143,7 +162,7 @@ export async function invoke(
     sleepStrategy: () => 1500,
   });
   if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-    throw new Error(`Transaction ${sent.hash.slice(0, 8)}… failed on chain (${done.status}).`);
+    throw new FailedOnChain(sent.hash, done.status);
   }
   const ret = 'returnValue' in done && done.returnValue ? scValToNative(done.returnValue) : undefined;
   return { hash: sent.hash, result: ret };
