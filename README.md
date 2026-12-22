@@ -13,12 +13,12 @@ change your rules after you set them.
 </p>
 
 **Live:** https://tripwire-phi-three.vercel.app: a mainnet peg monitor, a testnet demo where you
-break a peg yourself (no wallet or install needed), *Your guards*, where you guard coins in
-your own wallet (Freighter, xBull, Albedo, Hana or Rabet on testnet, or a test wallet made in
-the browser), and *Check a wallet*, which shows what a depeg would cost any mainnet wallet, read-only.
+break a peg yourself (no wallet or install needed), *Your guards*, where you guard coins on
+testnet with Varial (formerly Freighter), xBull, Albedo, Hana, Rabet or a test wallet made in the
+browser, and *Check a wallet*, which shows what a depeg would cost any mainnet wallet, read-only.
 
-**Video (2:38):** https://youtu.be/wkAehuEG-TU: the live prices, a crash in the demo, a guard of
-your own, and the proof on chain.
+**Video (2:07):** https://youtu.be/Rpc2965WFuY: how it works, a crash in the live demo, a guard of
+your own, the alerts on your phone, and what a depeg would cost a real mainnet wallet.
 
 Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can
 break. When USDC fell to about $0.88 in March 2023, most holders found out hours later. Tripwire
@@ -170,13 +170,14 @@ On Dec 19, 2026 both were `58d567ddbb76c65a404ae32fd46b92ca36a809f507fde5a6c9be4
   *Play again at …* swaps the SAFE back to DUSD through the same pool and starts over. You can
   also drag any source yourself.
 - **Your guards** (`#/guards`): the app itself, with your own wallet. *Connect a wallet* lists
-  the wallets that can sign on testnet: the extensions [Freighter](https://www.freighter.app),
-  [Hana](https://hanawallet.io) and [Rabet](https://rabet.io) (switched to Testnet), and
-  [xBull](https://xbull.app) and [Albedo](https://albedo.link), which open in a window of their
-  own (allow pop-ups). The list says which ones are in this browser. Each wallet signs every
-  transaction itself; the page never sees a key. Freighter goes through its own API, the others
-  through [Stellar Wallets Kit](https://github.com/Creit-Tech/Stellar-Wallets-Kit) modules,
-  loaded only when the list opens. LOBSTR is left out: it can't be told which network to sign
+  the wallets that can sign on testnet: the extensions [Varial](https://varialwallet.com) (the
+  list still shows its old name, Freighter), [Hana](https://hanawallet.io) and
+  [Rabet](https://rabet.io) (switched to Testnet), and [xBull](https://wallet.xbull.app) and
+  [Albedo](https://albedo.link), which open in a window of their own (allow pop-ups). The list
+  says which ones are in this browser. Each wallet signs every transaction itself; the page never
+  sees a key. Varial goes through its own API, the others through
+  [Stellar Wallets Kit](https://github.com/Creit-Tech/Stellar-Wallets-Kit) modules, loaded only
+  when the list opens. LOBSTR is left out: it can't be told which network to sign
   for. Or use a test wallet kept in this browser. Then:
   - your DUSD, SAFE and *Take 1,000 test DUSD* (once an hour);
   - one sentence to fill in: how much DUSD, your line from $0.900 to $0.995 (type it, or drag or
