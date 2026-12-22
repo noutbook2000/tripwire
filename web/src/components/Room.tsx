@@ -75,9 +75,10 @@ export function useTrace(market: Health | null, phase: string, fires: number): T
 
 // ───────── the pieces ─────────
 
-export function Peg() {
+/** Where a dollar should be. `covered`: a source's knob stands on the words when there is no chart. */
+export function Peg({ covered = false }: { covered?: boolean }) {
   return (
-    <div className="f-peg" style={{ top: `${fy(1) * 100}%` }}>
+    <div className={`f-peg${covered ? ' covered' : ''}`} style={{ top: `${fy(1) * 100}%` }}>
       <span>should be $1</span>
     </div>
   );

@@ -37,6 +37,13 @@ const CONFIRM_SECS = 30;
 const STEPS = ['Your line', 'Crash', 'Out'];
 /** Which of the three steps each phase is on (3 = all done). */
 const STEP: Record<Phase, number> = { start: 0, ready: 0, guarded: 1, unsure: 1, below: 2, armed: 2, out: 3 };
+/**
+ * Seconds after which the page sets a demo price again. A guard trusts a price for three days, and
+ * the keeper renews it after two (keeper/demo-feeds.mjs), so visitors wait for this only when the
+ * keeper has been away.
+ */
+const TOO_OLD = 2.5 * 86_400;
+
 /** How far "Guard" has got, by what the page is doing right now. */
 const GUARD_STAGE: [string, number][] = [
   ['Creating', 0.15],
@@ -192,10 +199,9 @@ export function Try() {
   // ───────── demo moves ─────────
   const setFeeds = async (w: Wallet, targets: (bigint | null)[]) => {
     // the exit coin needs fresh prices too, or Tripwire refuses to swap into it
-    const day = 86_400;
     for (let i = 0; i < 3; i++) {
       const f = safeFeeds[i];
-      if (!f || f.price !== ONE || nowSec() - Number(f.timestamp) > day) {
+      if (!f || f.price !== ONE || nowSec() - Number(f.timestamp) > TOO_OLD) {
         await send(`Refreshing SAFE price ${FEED_NAMES[i]}`, () => setFeed(w, TESTNET.feeds[i], SAFE, ONE), 'feed');
       }
     }
@@ -203,7 +209,7 @@ export function Try() {
       const t = targets[i];
       if (t === null) continue;
       const cur = dusdFeeds[i];
-      if (cur && cur.price === t && nowSec() - Number(cur.timestamp) < day) continue;
+      if (cur && cur.price === t && nowSec() - Number(cur.timestamp) < TOO_OLD) continue;
       await send(`Setting source ${FEED_NAMES[i]} to ${fromP14(t).toFixed(3)}`, () => setFeed(w, TESTNET.feeds[i], DUSD, t), 'feed');
     }
   };
@@ -528,7 +534,7 @@ function Instrument(props: {
       <div className="faders" ref={box}>
         <PriceTrace trace={props.trace} now={props.now} median={median} line={line} />
         <Scale box={box} />
-        <Peg />
+        <Peg covered={(cur[0] ?? 1) > 0.99 || (pending[0] ?? 0) > 0.99} />
         <PriceMark market={market} line={line} name="DUSD price" />
         <div className="f-tracks">
           {FEED_NAMES.map((n, i) => {

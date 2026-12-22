@@ -251,12 +251,21 @@ a.purse:hover { color: var(--ink); }
 .tr-fire { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--wire); box-shadow: 0 0 24px 4px var(--wire-glow); transform: translate(-50%, -50%); }
 .tr-fire em { position: absolute; left: 50%; top: calc(100% + 12px); transform: translateX(-50%); white-space: nowrap; font: italic 400 20px/1 var(--serif); color: var(--wire-hi); }
 .tr-name { position: absolute; left: 0; bottom: -14px; transform: translateY(100%); white-space: nowrap; font: 500 14px/1 var(--sans); color: var(--ink-2); }
-@container inst (min-width: 720px) {
+/* the chart takes only what leaves each source room for its number */
+@container inst (min-width: 840px) {
   .faders { --split: 36%; }
+}
+@container inst (min-width: 720px) and (max-width: 839.98px) {
+  .faders { --split: 26%; }
+}
+@container inst (min-width: 720px) {
   .f-trace { display: block; }
 }
 .f-peg { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--ghost); }
-.f-peg span { position: absolute; left: 8px; top: -24px; font-size: 14px; color: var(--ink-2); }
+.f-peg span { position: absolute; left: 8px; top: -24px; font-size: 14px; color: var(--ink-2); transition: opacity .4s; }
+@container inst (max-width: 719.98px) {
+  .f-peg.covered span { opacity: 0; }
+}
 .f-tracks { position: absolute; inset: 0 150px 0 var(--split); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); z-index: 3; }
 .track { position: relative; outline: none; touch-action: none; }
 .track.can { cursor: ns-resize; }
