@@ -7,13 +7,13 @@ README explains the product; this file says how the code fits together and how t
 
 | What | Where | Command |
 | --- | --- | --- |
-| contract tests (46) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
+| contract tests (60) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
 | contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
 | web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
 | web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
 | the March 2023 page against the contract | `web/` | `npm test` (Node 22.18+, which reads TypeScript) |
 | keeper, one pass | `keeper/` | `npm ci && node keeper.mjs` |
-| end-to-end on testnet | repo root | `scripts/e2e-testnet.sh`, then `scripts/e2e-parts-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
+| end-to-end on testnet | repo root | `scripts/e2e-testnet.sh`, then `scripts/e2e-parts-testnet.sh` and `scripts/e2e-aquarius-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, the wasm build and a
 clean web build on every push. A change is done when all three pass.
@@ -25,13 +25,18 @@ contracts/tripwire/src/lib.rs    the guard contract: markets, guards, health, po
 contracts/tripwire/src/test.rs   its tests
 contracts/tripwire/tests/random.rs  random-input tests: the price rule against a plain model, liars, guards over many steps
 contracts/tripwire/tests/soroswap.rs  guards on the real Soroswap contracts, from soroswap-testnet.txt (a copy of testnet entries)
+contracts/tripwire/tests/mainnet.rs  guards on the real mainnet pools of Aquarius and Soroswap, from pools-mainnet.txt (a copy)
 contracts/tripwire/tests/march.rs  guards through March 10-13, 2023, on real USDC prices; writes and checks usdc-march-2023-guards.txt
 contracts/tripwire/tests/common/router.rs  the mock router of the unit, random and March tests, with Soroswap's auth flow
+contracts/tripwire/tests/common/aquarius.rs  the mock Aquarius router and pool: may be paused, pay short, run dry
 contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for the demo
 contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
 deployments/testnet.json         every testnet address; the web app and the keeper import it
 scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh,
-                                 soroswap-copy.mjs (makes soroswap-testnet.txt again; read-only),
+                                 e2e-parts-testnet.sh, e2e-aquarius-testnet.sh, aquarius-pool.sh (opens the demo's
+                                 Aquarius pool; once),
+                                 soroswap-copy.mjs and pools-copy.mjs (make soroswap-testnet.txt and
+                                 pools-mainnet.txt again; read-only),
                                  usdc-march-2023.mjs (makes the March 2023 prices again from public trade history)
 keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
@@ -60,16 +65,19 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - `create_guard(owner, p)`: one owner signature stores the guard and sets a capped, expiring
   SEP-41 allowance on the watched coin. One live guard per owner and coin (`GuardExists`).
 - `poke(id, keeper)`: anyone. Healthy, Unsure, Armed, Waiting, Disarmed, Fired or FiredPart. Firing
-  picks the amount (all of it, or the first of a half, a quarter … that the pool takes at the floor),
-  `transfer_from`, then the Soroswap swap with `to` = Tripwire (its nested transfer is
-  pre-authorized with `authorize_as_current_contract`, which covers only the next call), then
-  pays the owner and the keeper's tip. After a part the guard stays Armed; `outcome` holds the
+  picks the amount and the place: all of it, or the biggest of a half, a quarter … that Soroswap or
+  one of the guard's Aquarius pools takes at the floor, wherever it pays most. Then `transfer_from`,
+  the swap with the coins coming back to Tripwire (its nested transfer is pre-authorized with
+  `authorize_as_current_contract`, which covers only the next call), and the owner and the keeper's
+  tip are paid. After a part the guard stays Armed; `outcome` holds the
   totals so far, so a guard with an outcome is not always done: look at `state`.
+- A guard names up to two Aquarius pools when it is made (`pools`), and the Aquarius router must know
+  each as a pool of its two coins (`BadPool`). They are not looked up when it fires.
 - `cancel_guard(id)`: owner only; sets the allowance back to zero.
 - `preview(id)`, `health(token)`, `guards_of(owner)`: read-only, used by the site and the keeper.
 - Prices: the median of a guard's SEP-40 feeds after dropping stale, missing and outlying ones,
   with a quorum. Values are scaled to 14 decimals.
-- Error codes are the `Error` enum in `lib.rs` (1 `UnknownMarket` … 15 `SwapShort`);
+- Error codes are the `Error` enum in `lib.rs` (1 `UnknownMarket` … 16 `BadPool`);
   `explain()` in `web/src/lib/tripwire.ts` turns them into sentences.
 
 ## Rules that are easy to break
@@ -93,6 +101,12 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - **The contract picks the size of a part, never the keeper.** `poke` takes no amount, so nobody can
   choose to sell someone's coins in crumbs. The quote only picks the size: what the swap really
   paid is checked against the floor afterwards.
+- **A pool is asked as little as possible.** An Aquarius pool with price ranges can cost 90 million
+  instructions to ask once, of the 400 million a transaction may use. So `part_now` asks about five
+  sizes at most, and never about more than the pool holds. Measure with `tests/mainnet.rs` after
+  any change there.
+- **An Aquarius pool can take less than it is given** and return the rest to the caller. `takes` asks
+  first and offers only that; whatever still comes back goes to the owner inside `fire`.
 - **The pools in `depth.ts` are a list.** It names the pools with real money in them on Dec 24, 2026;
   a new deep pool has to be added by hand. Its formulas match the pools' own `estimate_swap`
   within 0.01%.

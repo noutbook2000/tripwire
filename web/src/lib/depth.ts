@@ -105,9 +105,9 @@ export function takes(p: Pool, from: string, price: (sym: string) => number, sli
   return lo;
 }
 
-/** The most of `sym` that one pool of `venue` takes now, or of any venue. */
-export function depthOf(pools: Pool[], sym: string, price: (sym: string) => number, slip: number, venue?: Venue): number {
+/** The most of `sym` that one pool takes now. A guard asks each of its pools and picks one per swap. */
+export function depthOf(pools: Pool[], sym: string, price: (sym: string) => number, slip: number): number {
   return pools
-    .filter((p) => p.coins.includes(sym) && (!venue || p.venue === venue))
+    .filter((p) => p.coins.includes(sym))
     .reduce((most, p) => Math.max(most, takes(p, sym, price, slip)), 0);
 }

@@ -71,7 +71,7 @@ fn guards_through_the_days_usdc_broke() {
     let pool = env.register(MockRouter, ());
     let router = MockRouterClient::new(&env, &pool);
     StellarAssetClient::new(&env, &safe).mint(&pool, &(1_000_000 * UNIT));
-    let tw = TripwireClient::new(&env, &env.register(Tripwire, (admin, pool.clone())));
+    let tw = TripwireClient::new(&env, &env.register(Tripwire, (admin, pool.clone(), pool.clone())));
     let feed = || ExchangeClient::new(&env, &env.register(Exchange, ()));
     let (exchanges, steady) = ([feed(), feed(), feed()], feed());
     let source = |f: &ExchangeClient| SourceInput { oracle: f.address.clone(), asset: Asset::Other(symbol_short!("USDC")) };
@@ -92,6 +92,7 @@ fn guards_through_the_days_usdc_broke() {
                     watch: usdc.clone(),
                     exit: safe.clone(),
                     path: vec![&env, usdc.clone(), safe.clone()],
+                    pools: Vec::new(&env),
                     trigger: line * ONE / 1_000,
                     confirm_secs: wait,
                     max_slippage_bps: 100,

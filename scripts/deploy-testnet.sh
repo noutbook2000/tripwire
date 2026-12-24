@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploys the whole testnet demo and writes deployments/testnet.json:
 #   two demo stablecoins (DUSD watched, SAFE exit), three open demo price feeds,
-#   the Tripwire contract wired to the live Soroswap testnet router, the two markets,
-#   and a DUSD/SAFE Soroswap pool.
+#   the Tripwire contract wired to the live Soroswap and Aquarius testnet routers, the two
+#   markets, and a DUSD/SAFE Soroswap pool. scripts/aquarius-pool.sh then adds one on Aquarius.
 #
 # Usage: scripts/deploy-testnet.sh [identity]     (default identity: tw-admin)
 # The identity must exist in the Stellar CLI and hold testnet XLM
@@ -14,6 +14,7 @@ NET=testnet
 ADMIN=${1:-tw-admin}
 ADMIN_ADDR=$(stellar keys address "$ADMIN")
 ROUTER=CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD   # Soroswap router (testnet)
+AQUARIUS=CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD # Aquarius router (testnet)
 ONE=100000000000000          # 1.00 USD at 14 decimals
 UNIT=10000000                # 1 token at 7 decimals
 MAX_AGE=259200               # 3 days: demo feeds are only written when someone moves them
@@ -44,7 +45,7 @@ done
 
 say "tripwire"
 TW=$(stellar contract deploy --network $NET --source-account "$ADMIN" --wasm $WASM/tripwire.wasm -- \
-  --admin "$ADMIN_ADDR" --router $ROUTER)
+  --admin "$ADMIN_ADDR" --router $ROUTER --aquarius $AQUARIUS)
 echo "tripwire $TW"
 
 say "prices at 1.00"
@@ -80,7 +81,9 @@ cat > deployments/testnet.json <<EOF
   "rpc": "https://soroban-testnet.stellar.org",
   "tripwire": "$TW",
   "router": "$ROUTER",
+  "aquarius": "$AQUARIUS",
   "pair": "$PAIR",
+  "pools": [],
   "tokens": { "DUSD": "$DUSD", "SAFE": "$SAFE" },
   "feeds": ["${FEEDS[0]}", "${FEEDS[1]}", "${FEEDS[2]}"],
   "admin": "$ADMIN_ADDR",

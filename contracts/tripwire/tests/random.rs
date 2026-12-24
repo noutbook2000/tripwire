@@ -12,10 +12,13 @@
 //! The runs are reproducible: every case comes from a seed, printed when a case fails.
 //! More cases: `TRIPWIRE_CASES=20000 cargo test -p tripwire --test random --release`.
 
+#[path = "common/aquarius.rs"]
+mod aquarius;
 #[path = "common/router.rs"]
 mod router;
 
 use demo_oracle::{Asset as OAsset, DemoOracle, DemoOracleClient};
+use aquarius::{MockAquarius, MockAquariusClient, MockPool, MockPoolClient};
 use router::{MockRouter, MockRouterClient};
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
@@ -231,7 +234,7 @@ impl Board {
         env.mock_all_auths();
         let admin = Address::generate(&env);
         let router = Address::generate(&env);
-        let tw = TripwireClient::new(&env, &env.register(Tripwire, (admin, router)));
+        let tw = TripwireClient::new(&env, &env.register(Tripwire, (admin, router.clone(), router)));
         let feeds = (0..5).map(|_| env.register(AnyOracle, ())).collect();
         let token = Address::generate(&env);
         Board { env, tw, feeds, token }
@@ -468,6 +471,11 @@ struct Tally {
     in_parts: u32,
     /// Swaps that left something to sell.
     parts: u32,
+    /// Swaps that went to an Aquarius pool.
+    on_aquarius: u32,
+    /// Those of them where the pool could not take everything, and those that gave change.
+    ran_dry: u32,
+    change: u32,
     reverted: u32,
 }
 
@@ -491,12 +499,17 @@ fn guards_fire_only_after_the_wait_and_never_below_the_floor() {
             t.fired += r.fired;
             t.in_parts += r.in_parts;
             t.parts += r.parts;
+            t.on_aquarius += r.on_aquarius;
+            t.ran_dry += r.ran_dry;
+            t.change += r.change;
             t.reverted += r.reverted;
         }
     });
     // the generator must reach every outcome, or the test proves little
     println!("{t:?}");
     assert!(t.fired > t.in_parts && t.in_parts > 0 && t.parts > 0 && t.reverted > 0);
+    assert!(t.on_aquarius > 0 && t.on_aquarius < t.fired + t.parts);
+    assert!(t.ran_dry > 0 && t.change > 0);
 }
 
 /// One guard, 40 random steps, a poke after each.
@@ -520,7 +533,8 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
             DemoOracleClient::new(&env, &id)
         })
         .collect();
-    let tw_id = env.register(Tripwire, (admin, router_id.clone()));
+    let aquarius_id = env.register(MockAquarius, ());
+    let tw_id = env.register(Tripwire, (admin, router_id.clone(), aquarius_id.clone()));
     let tw = TripwireClient::new(&env, &tw_id);
     let set = |i: usize, token: &Address, p: i128| {
         env.mock_all_auths();
@@ -539,10 +553,23 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
     let balance = r.range(1, 2_000) * UNIT;
     StellarAssetClient::new(&env, &watch).mint(&owner, &balance);
 
+    // none, one or two pools on Aquarius as well
+    let others: std::vec::Vec<MockPoolClient> = (0..r.below(3))
+        .map(|_| {
+            let id = env.register(MockPool, (watch.clone(), exit.clone()));
+            StellarAssetClient::new(&env, &exit).mint(&id, &(10_000_000 * UNIT));
+            MockAquariusClient::new(&env, &aquarius_id).list(&id);
+            MockPoolClient::new(&env, &id)
+        })
+        .collect();
+    let mut named = Vec::new(&env);
+    others.iter().for_each(|p| named.push_back(p.address.clone()));
+
     let g = NewGuard {
         watch: watch.clone(),
         exit: exit.clone(),
         path: vec![&env, watch.clone(), exit.clone()],
+        pools: named,
         trigger: r.range(usd(0.90), usd(0.99)),
         confirm_secs: r.pick(&[0, 30, 120, 600]),
         max_slippage_bps: r.pick(&[100, 300, 500]),
@@ -557,6 +584,9 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
     let mut sold = (0, 0, 0, 0u32); // coins in, paid to the owner, tips, swaps
     let pools = r.chance(60); // or a flat rate for any amount
     let (mut rate, mut pool) = (1_000, (1, 1));
+    // what each Aquarius pool holds, whether it is paused, and the most it takes before it runs dry
+    let mut held = std::vec![((0i128, 0i128), false, i128::MAX); others.len()];
+    let mut allowed = g.cap;
     for step in 0..40 {
         // time passes, prices move
         let dt = r.pick(&[0u64, 5, 20, 60, 200, 700]);
@@ -589,6 +619,21 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
             pool = (depth, depth * r.range(960, 1_030) / 1_000 * level / ONE);
             router.set_pool(&pool.0, &pool.1);
         }
+        for (p, h) in others.iter().zip(held.iter_mut()) {
+            if step == 0 || r.chance(60) {
+                let depth = balance * r.pick(&[1, 5, 20, 200]);
+                let limit = match r.below(10) {
+                    0..=2 => balance * r.range(1, 120) / 100,
+                    3..=4 => balance.min(g.cap - sold.0) * 9_995 / 10_000, // dry at the very end
+                    _ => i128::MAX,
+                };
+                *h = ((depth, depth * r.range(960, 1_030) / 1_000 * level / ONE), r.chance(20), limit);
+                p.set_limit(&limit);
+                p.set_reserve(&watch, &h.0 .0);
+                p.set_reserve(&exit, &h.0 .1);
+                p.pause(&h.1);
+            }
+        }
 
         // what should happen, from the contract's own reads
         let now = env.ledger().timestamp();
@@ -598,21 +643,38 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
         let owner_exit = TokenClient::new(&env, &exit).balance(&owner);
         let keeper_exit = TokenClient::new(&env, &exit).balance(&keeper);
 
-        let all = owner_watch.min(g.cap - sold.0);
-        // the first of all, a half, a quarter … the pool takes at the floor
+        let all = owner_watch.min(g.cap - sold.0).min(allowed);
+        // the first of all, a half, a quarter … some venue takes at the floor, where it pays most
+        let floor = |amount: i128| {
+            amount * hw.price / he.price.max(1) * (10_000 - g.max_slippage_bps as i128) / 10_000
+        };
+        let pays = |(x, y): (i128, i128), amount: i128, after_fee: i128| {
+            y * (amount * after_fee) / (x * 1_000 + amount * after_fee)
+        };
         let part = (0..=10)
             .map(|halvings| {
                 let amount = all >> halvings;
-                let fair = amount * hw.price / he.price.max(1);
-                let min_out = fair * (10_000 - g.max_slippage_bps as i128) / 10_000;
-                let quote = if pools {
-                    pool.1 * (amount * 997) / (pool.0 * 1_000 + amount * 997)
-                } else {
-                    amount * rate / 1_000
-                };
-                (amount, min_out, quote)
+                let mut quote = if pools { pays(pool, amount, 997) } else { amount * rate / 1_000 };
+                let mut at = None;
+                for (i, (reserves, paused, limit)) in held.iter().enumerate() {
+                    let q = pays(*reserves, amount.min(*limit), 999);
+                    if !paused && q > quote {
+                        (quote, at) = (q, Some(i));
+                    }
+                }
+                (amount, quote, at)
             })
-            .find(|(_, min_out, quote)| *min_out > 0 && quote >= min_out);
+            .find(|(amount, quote, _)| floor(*amount) > 0 && *quote >= floor(*amount))
+            // a pool that runs dry before the end is offered only what it takes; closer than 0.1%
+            // it is offered all, and its change goes back to the owner
+            .map(|(amount, quote, at)| {
+                let Some(((x, y), _, limit)) = at.map(|i: usize| held[i]) else { return (amount, 0, quote, at) };
+                let left = (y - quote) * 999;
+                let need = (x * 1_000 * quote + left - 1) / left;
+                let offer = if need < amount - amount / 1_000 { need } else { amount };
+                let used = offer.min(limit);
+                (offer, offer - used, pays((x, y), used, 999), at)
+            });
 
         env.mock_auths(&[MockAuth {
             address: &keeper,
@@ -635,15 +697,21 @@ fn live_a_guard(seed: u64, t: &mut Tally) {
             };
         if wants_fire {
             let healthy = he.ok && he.price >= g.trigger;
-            if let Some((amount, min_out, quote)) = part.filter(|_| healthy) {
+            if let Some((amount, change, quote, at)) = part.filter(|_| healthy) {
                 let done = amount == all;
                 assert_eq!(got, Ok(Ok(if done { PokeResult::Fired } else { PokeResult::FiredPart })), "{ctx}");
-                assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch - amount, "{ctx}: moved a wrong amount");
+                assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch - amount + change, "{ctx}: moved a wrong amount");
                 let paid = TokenClient::new(&env, &exit).balance(&owner) - owner_exit;
                 let tip = TokenClient::new(&env, &exit).balance(&keeper) - keeper_exit;
                 let out = paid + tip;
-                assert!(out == quote && out >= min_out, "{ctx}: swapped below the floor");
-                pool = (pool.0 + amount, pool.1 - out);
+                assert!(out == quote && out >= floor(amount), "{ctx}: swapped below the floor");
+                allowed -= amount;
+                t.ran_dry += (at.is_some_and(|i| held[i].2 < all) && amount < all) as u32;
+                t.change += (change > 0) as u32;
+                let amount = amount - change;
+                let used = at.map_or(&mut pool, |i: usize| &mut held[i].0);
+                *used = (used.0 + amount, used.1 - out);
+                t.on_aquarius += at.is_some() as u32;
                 assert_eq!(tip, out * g.tip_bps as i128 / 10_000, "{ctx}: keeper paid wrong");
                 for coin in [&watch, &exit] {
                     assert_eq!(TokenClient::new(&env, coin).balance(&tw_id), 0, "{ctx}: coins left in Tripwire");

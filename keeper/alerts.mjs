@@ -50,9 +50,9 @@ export async function message(kind, g, data) {
     case 'guard_disarmed':
       return { title: `Guard #${g.id} stood down`, text: `${w} is back at ${price(data.price)}, above your line at ${line}. Still watching.`, priority: 3 };
     case 'guard_fired': {
-      const swap = `${await amount(g.watch, data.amount_in)} ${w} swapped for ${await amount(g.exit, data.amount_out)} ${x} at ${price(data.price)}, sent to your wallet.`;
+      const swap = `${await amount(g.watch, data.amount_in)} ${w} swapped for ${await amount(g.exit, data.amount_out)} ${x}${data.at ? ` on ${data.at[0]}` : ''} at ${price(data.price)}, sent to your wallet.`;
       if (!data.left) return { title: `Guard #${g.id} fired`, text: swap, priority: 5 };
-      return { title: `Guard #${g.id} sold a part`, text: `${swap} The pool can't take the other ${await amount(g.watch, data.left)} ${w} at a fair price yet: they go as it refills, or stay yours if ${w} comes back over your line.`, priority: 5 };
+      return { title: `Guard #${g.id} sold a part`, text: `${swap} No pool takes the other ${await amount(g.watch, data.left)} ${w} at a fair price in the same swap: they go next, or as the pools refill, or stay yours if ${w} comes back over your line.`, priority: 5 };
     }
     case 'guard_cancelled':
       return { title: `Guard #${g.id} cancelled`, text: `Tripwire can no longer move your ${w}: the allowance is back to zero.`, priority: 3 };

@@ -82,7 +82,7 @@ impl Net {
         let feeds: std::vec::Vec<DemoOracleClient> =
             all("feed").map(|r| DemoOracleClient::new(&env, &Address::from_str(&env, r[1]))).collect();
 
-        let args = (Address::generate(&env), router.clone());
+        let args = (Address::generate(&env), router.clone(), router.clone()); // no Aquarius here
         let id = match std::env::var("TRIPWIRE_WASM") {
             Ok(file) => env.register(std::fs::read(file).unwrap().as_slice(), args),
             Err(_) => env.register(Tripwire, args),
@@ -126,6 +126,7 @@ impl Net {
                 watch: self.watch.clone(),
                 exit: self.exit.clone(),
                 path: vec![&self.env, self.watch.clone(), self.exit.clone()],
+                pools: Vec::new(&self.env),
                 trigger: ONE * 97 / 100,
                 confirm_secs: 0,
                 max_slippage_bps: 300,

@@ -60,10 +60,11 @@ demo says so, and *Guard* puts them back at $1.000. What every page does: [docs/
 | One lying oracle can't set it off, or stop it | Step 3 above. Tests `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, `a_lying_minority_can_neither_move_nor_stop_the_price` (1,500 random cases), `even_an_absurd_lie_cannot_stop_the_price`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed`, `guards_fire_only_after_the_wait_and_never_below_the_floor` (120 random guards). |
 | A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest: 3,000 DUSD left in 3 parts on testnet ([750](https://stellar.expert/explorer/testnet/tx/af74ec88a4fccda86f6084f163243f650f4d33e3f5eb1bcbd8d7918f8dd14a33), [1,125](https://stellar.expert/explorer/testnet/tx/0c936939108e750f4740fdea71f0b5f133a542c91935e1ef36406c068fc1fe43), [1,125](https://stellar.expert/explorer/testnet/tx/6ea6c869a93e68b86ccc88b6bee17c9d3513bc39adb01ffd685641daa9fd3160)). Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet. |
+| It sells where the money is | It asks Soroswap and up to two Aquarius pools, and takes the best price. The tests run it on a copy of the real mainnet pools: 1,000,000 PYUSD leaves in one swap for 998,649 USDC, where Soroswap alone has no pool at all. Tests `a_million_pyusd_leaves_in_one_swap`, `a_guard_sells_far_more_with_aquarius_than_without`, `a_pool_aquarius_paused_is_passed_over` ([the tests](contracts/tripwire/tests/mainnet.rs)). |
 | Nobody can change your rules, not even us | A guard copies its oracle set when it is created; the router is fixed; there is no upgrade function. Test `admin_changes_do_not_touch_existing_guards`. |
 | No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. With no page open, it fired a guard on the previous contract ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)). Recorded runs: [docs/keeper.md](docs/keeper.md#recorded-runs). |
 
-All 46 tests run on every push. The full testnet run, step by step with its transactions:
+All 60 tests run on every push. The full testnet run, step by step with its transactions:
 [docs/testnet-run.md](docs/testnet-run.md). What can still go wrong: [docs/threat-model.md](docs/threat-model.md).
 
 ## How it works
@@ -75,13 +76,13 @@ All 46 tests run on every push. The full testnet run, step by step with its tran
    interface, drops stale, missing and outlying readings, needs a quorum and takes the median. Below
    the trigger the guard is **armed**; still below after the wait, it **fires**; back above, it
    stands down.
-3. **Firing** pulls the coin, swaps it on Soroswap and sends you the result, minus an optional tip
-   for whoever poked. If the pool is too shallow for all of it at a fair price, the guard sells a
-   half, a quarter and so on, and stays armed for the rest. It never flees into a coin that is
-   itself under the trigger.
+3. **Firing** pulls the coin, swaps it on Soroswap or [Aquarius](https://aqua.network), whichever
+   pays more, and sends you the result, minus an optional tip for whoever poked. If no pool takes all
+   of it at a fair price, the guard sells a half, a quarter and so on, and stays armed for the rest.
+   It never flees into a coin that is itself under the trigger.
 
 ```
-holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap pool
+holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap or Aquarius pool
       ▲                         │  ▲
       └──── exit coin ──────────┘  └── median of SEP-40 feeds (Reflector, RedStone, ...)
 ```
@@ -91,12 +92,12 @@ The keeper also pushes a message to your phone when a guard arms or fires, throu
 
 ## What is real, and what is not yet
 
-- **Real:** the contract, Soroswap's own testnet contracts, the keeper, the mainnet prices, pool
+- **Real:** the contract, Soroswap's and Aquarius's own testnet contracts, the keeper, the mainnet prices, pool
   depth and wallet balances on the site, and the March 2023 trades.
 - **Demo:** DUSD and SAFE are test coins with a public faucet, and their three price feeds are open,
   so that anyone can break the peg. The keeper keeps their pool near 1:1.
-- **Not done yet:** an audit and mainnet. Tripwire swaps through Soroswap, and on mainnet the depth is
-  on [Aquarius](https://aqua.network), so a guard there needs Aquarius as its exchange first.
+- **Not done yet:** an audit and mainnet. Tripwire has never moved a real dollar. What it would do
+  with the real pools is tested on a copy of them.
 
 ### Market depth
 
@@ -145,7 +146,7 @@ No secrets and no `.env` file. By default everything uses the contracts already 
 | To | You need | Run |
 | --- | --- | --- |
 | start the site | Node 22.12+ | `cd web && npm ci && npm run dev`, then open http://localhost:5173 |
-| run the contract tests (46) | Rust | `cargo test` |
+| run the contract tests (60) | Rust | `cargo test` |
 | check the site's March 2023 page against the contract | Node 22.18+ | `cd web && npm test` |
 | build the contracts | Rust with `wasm32v1-none`, [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30 | `stellar contract build` |
 | run the keeper | Node 20+ | `cd keeper && npm ci && node keeper.mjs` ([options](docs/keeper.md#run-it-yourself)) |

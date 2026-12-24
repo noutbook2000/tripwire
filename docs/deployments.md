@@ -20,8 +20,10 @@ stellar keys generate tw-admin  --network testnet --fund
 stellar keys generate tw-holder --network testnet --fund
 stellar keys generate tw-keeper --network testnet --fund
 scripts/deploy-testnet.sh               # builds and deploys your own copy; writes deployments/testnet.json
+scripts/aquarius-pool.sh                # opens a DUSD/SAFE pool on Aquarius; new guards may sell there too
 scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired → cancel
 scripts/e2e-parts-testnet.sh            # a guard too big for the pool: sells a part, the keeper sells the rest
+scripts/e2e-aquarius-testnet.sh         # a guard that sells on Aquarius, because it pays more there
 ```
 
 `scripts/deploy-tripwire.sh` deploys only a new Tripwire contract onto the demo coins, feeds and

@@ -45,8 +45,7 @@
   wallet holds and what a fall to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at
   your line. It assumes the guard swaps near the line (a sudden gap swaps lower) and counts as
   guarded only what one swap could sell now within 1%, worked out from the reserves of the deepest
-  Aquarius and Soroswap pools ([`web/src/lib/depth.ts`](../web/src/lib/depth.ts)); the page also says
-  how much of that Soroswap alone would take.
+  Aquarius and Soroswap pools, wherever it pays most ([`web/src/lib/depth.ts`](../web/src/lib/depth.ts)).
   Mainnet and read-only: nothing to sign or connect. *Try a large exchange wallet* checks an
   address labelled as an exchange in Stellar Expert's directory, for anyone without a mainnet
   wallet.

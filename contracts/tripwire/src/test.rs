@@ -1,9 +1,12 @@
 extern crate std;
 
+#[path = "../tests/common/aquarius.rs"]
+mod aquarius;
 #[path = "../tests/common/router.rs"]
 mod router;
 
 use super::*;
+use aquarius::{MockAquarius, MockAquariusClient, MockPool, MockPoolClient};
 use demo_oracle::{Asset as OAsset, DemoOracle, DemoOracleClient};
 use router::{MockRouter, MockRouterClient};
 use soroban_sdk::{
@@ -58,6 +61,7 @@ struct Fx {
     tw: TripwireClient<'static>,
     tw_id: Address,
     router: MockRouterClient<'static>,
+    aquarius: MockAquariusClient<'static>,
     feeds: [DemoOracleClient<'static>; 3],
     feed_admin: Address,
     watch: Address,
@@ -89,6 +93,9 @@ impl Fx {
         // pool holds exit coins to pay out
         StellarAssetClient::new(&env, &exit).mint(&router_id, &(1_000_000 * UNIT));
 
+        let aquarius_id = env.register(MockAquarius, ());
+        let aquarius = MockAquariusClient::new(&env, &aquarius_id);
+
         let mk = |env: &Env| {
             let id = env.register(
                 DemoOracle,
@@ -98,10 +105,10 @@ impl Fx {
         };
         let feeds = [mk(&env), mk(&env), mk(&env)];
 
-        let tw_id = env.register(Tripwire, (admin.clone(), router_id.clone()));
+        let tw_id = env.register(Tripwire, (admin.clone(), router_id, aquarius_id));
         let tw = TripwireClient::new(&env, &tw_id);
 
-        let fx = Fx { env, tw, tw_id, router, feeds, feed_admin, watch, exit, owner, keeper };
+        let fx = Fx { env, tw, tw_id, router, aquarius, feeds, feed_admin, watch, exit, owner, keeper };
         fx.set_all(&fx.watch.clone(), 100);
         fx.set_all(&fx.exit.clone(), 100);
         fx.tw.set_market(&fx.watch, &fx.sources(&fx.watch), &2, &3_600, &200);
@@ -134,6 +141,7 @@ impl Fx {
             watch: self.watch.clone(),
             exit: self.exit.clone(),
             path: vec![&self.env, self.watch.clone(), self.exit.clone()],
+            pools: Vec::new(&self.env),
             trigger: usd(97),
             confirm_secs: 120,
             max_slippage_bps: 300,
@@ -141,6 +149,38 @@ impl Fx {
             cap: 600 * UNIT,
             expiration_ledger: 100_000,
         }
+    }
+
+    /// A pool of the two coins on Aquarius with `coins` of each.
+    fn pool(&self, coins: i128) -> MockPoolClient<'static> {
+        self.env.mock_all_auths();
+        let id = self.env.register(MockPool, (self.watch.clone(), self.exit.clone()));
+        self.aquarius.list(&id);
+        let pool = MockPoolClient::new(&self.env, &id);
+        for coin in [&self.watch, &self.exit] {
+            StellarAssetClient::new(&self.env, coin).mint(&id, &(coins * UNIT));
+            pool.set_reserve(coin, &(coins * UNIT));
+        }
+        pool
+    }
+
+    /// A guard of 600 coins that may use these pools, armed and past its wait, at 0.95.
+    fn ready_with(&self, pools: &[&MockPoolClient]) -> u64 {
+        self.env.mock_all_auths();
+        let mut p = self.params();
+        for pool in pools {
+            p.pools.push_back(pool.address.clone());
+        }
+        let id = self.tw.create_guard(&self.owner, &p);
+        self.wait_it_out(id);
+        id
+    }
+
+    fn wait_it_out(&self, id: u64) {
+        self.set_all(&self.watch, 95);
+        assert_eq!(self.poke(id), PokeResult::Armed);
+        self.advance(120);
+        self.set_all(&self.watch, 95);
     }
 
     fn guard(&self) -> u64 {
@@ -441,10 +481,7 @@ fn a_bad_pool_price_reverts_and_keeps_the_guard_armed() {
 /// A guard of 600 coins, armed and past its wait, with the price at 0.95. The floor is 0.9215.
 fn ready(fx: &Fx) -> u64 {
     let id = fx.guard();
-    fx.set_all(&fx.watch, 95);
-    assert_eq!(fx.poke(id), PokeResult::Armed);
-    fx.advance(120);
-    fx.set_all(&fx.watch, 95);
+    fx.wait_it_out(id);
     id
 }
 
@@ -477,6 +514,7 @@ fn a_shallow_pool_takes_a_part_and_the_guard_stays_armed() {
         tip: f.tip,
         keeper: fx.keeper.clone(),
         left: 300 * UNIT,
+        at: Venue::Soroswap,
     };
     assert_eq!(events, std::vec![part.to_xdr(&fx.env, &fx.tw_id)]);
     assert_eq!((f.amount_in, f.amount_out + f.tip, f.parts), (300 * UNIT, pv.part_out, 1));
@@ -504,7 +542,8 @@ fn the_rest_leaves_as_the_pool_refills() {
     while fx.try_poke(id) {}
     let first = sold_by(&fx, id);
     assert!(first.amount_in < 600 * UNIT);
-    assert_eq!(fx.tw.preview(&id).part_in, 0);
+    let pv = fx.tw.preview(&id);
+    assert_eq!((pv.part_in, pv.part_at), (0, Venue::None));
 
     // an allowance the owner raises elsewhere does not raise the cap
     fx.env.mock_all_auths();
@@ -578,6 +617,187 @@ fn a_pool_that_pays_less_than_it_quoted_is_refused() {
     assert!(!fx.try_poke(id));
     assert_eq!(fx.bal(&fx.watch, &fx.owner), 1_000 * UNIT);
     assert_eq!(fx.tw.guard(&id).state, GuardState::Armed);
+}
+
+// ───────────────────────────────────── two venues ─────────────────────────────────────
+
+fn on(pool: &MockPoolClient) -> Venue {
+    Venue::Aquarius(pool.address.clone())
+}
+
+#[test]
+fn sells_where_it_pays_more() {
+    for (soroswap, on_aquarius) in [(95, true), (101, false)] {
+        let fx = Fx::new();
+        let pool = fx.pool(1_000_000);
+        let id = fx.ready_with(&[&pool]);
+        fx.router.set_rate(&soroswap, &100);
+        let pv = fx.tw.preview(&id);
+        assert_eq!(pv.part_at, if on_aquarius { on(&pool) } else { Venue::Soroswap });
+        assert_eq!((pv.part_in, pv.part_out), (600 * UNIT, pv.quote_out));
+
+        assert_eq!(fx.poke(id), PokeResult::Fired);
+        let f = sold_by(&fx, id);
+        assert_eq!((f.amount_in, f.amount_out + f.tip), (600 * UNIT, pv.part_out));
+        assert_eq!(fx.bal(&fx.exit, &fx.owner), f.amount_out);
+        assert_eq!(fx.bal(&fx.exit, &fx.keeper), f.tip);
+        let to_pool = fx.bal(&fx.watch, &pool.address) - 1_000_000 * UNIT;
+        assert_eq!(to_pool, if on_aquarius { 600 * UNIT } else { 0 });
+        for coin in [&fx.watch, &fx.exit] {
+            assert_eq!(fx.bal(coin, &fx.tw_id), 0);
+        }
+    }
+}
+
+/// The parts of one guard go wherever the next one pays most, and the event says where.
+#[test]
+fn a_big_guard_drains_one_pool_and_goes_on_to_the_next() {
+    let fx = Fx::new();
+    let pool = fx.pool(5_000);
+    let id = fx.ready_with(&[&pool]);
+    fx.router.set_pool(&(5_000 * UNIT), &(5_000 * UNIT));
+    let mut went = std::vec![];
+    while fx.tw.guard(&id).state == GuardState::Armed {
+        let pv = fx.tw.preview(&id);
+        let got = fx.poke(id);
+        let events = fx.env.events().all().filter_by_contract(&fx.tw_id);
+        let f = sold_by(&fx, id);
+        let tip = pv.part_out * 10 / 10_000;
+        let at = pv.part_at;
+        let fired = GuardFired {
+            id,
+            owner: fx.owner.clone(),
+            price: usd(95),
+            amount_in: pv.part_in,
+            amount_out: pv.part_out - tip,
+            tip,
+            keeper: fx.keeper.clone(),
+            left: 600 * UNIT - f.amount_in,
+            at: at.clone(),
+        };
+        assert_eq!(events, std::vec![fired.to_xdr(&fx.env, &fx.tw_id)]);
+        went.push(at == Venue::Soroswap);
+        if got == PokeResult::Fired {
+            break;
+        }
+    }
+    // 300 to Aquarius (the smaller fee), and the other 300 to Soroswap: neither takes 600
+    assert_eq!(went, [false, true]);
+    assert_eq!(sold_by(&fx, id).amount_in, 600 * UNIT);
+}
+
+/// A pool with price ranges can run dry in the middle of a swap: it takes what it can, pays for
+/// that and gives the rest back to the caller, which is this contract, not the owner.
+#[test]
+fn a_pool_that_runs_dry_is_given_only_what_it_takes() {
+    let fx = Fx::new();
+    let pool = fx.pool(1_000_000);
+    pool.set_limit(&(585 * UNIT));
+    let id = fx.ready_with(&[&pool]);
+    fx.router.set_rate(&93, &100);
+    // 584 for 600 would clear the floor of 0.9215, but the pool takes 585 of them
+    let pv = fx.tw.preview(&id);
+    assert!(pv.quote_out >= pv.min_out);
+    assert_eq!((pv.part_in, pv.part_at.clone()), (585 * UNIT, on(&pool)));
+    assert_eq!(fx.poke(id), PokeResult::FiredPart);
+    let f = sold_by(&fx, id);
+    assert_eq!((f.amount_in, f.amount_out + f.tip), (pv.part_in, pv.part_out));
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 415 * UNIT);
+    assert_eq!(fx.bal(&fx.watch, &fx.tw_id), 0);
+
+    // the other 15 are still guarded, and leave through the other exchange
+    pool.set_limit(&0);
+    assert_eq!(fx.tw.preview(&id).part_at, Venue::Soroswap);
+    assert_eq!(fx.poke(id), PokeResult::Fired);
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 400 * UNIT);
+}
+
+/// If such a pool can't say beforehand how much it will take, its change goes to the owner.
+#[test]
+fn change_from_a_pool_goes_back_to_the_owner() {
+    let fx = Fx::new();
+    let pool = fx.pool(1_000_000);
+    pool.set_limit(&(585 * UNIT));
+    pool.set_mute();
+    let id = fx.ready_with(&[&pool]);
+    fx.router.set_rate(&0, &1);
+    // coins someone sent to the contract by mistake are not change
+    fx.env.mock_all_auths();
+    StellarAssetClient::new(&fx.env, &fx.watch).mint(&fx.tw_id, &(7 * UNIT));
+
+    assert_eq!(fx.poke(id), PokeResult::Fired);
+    assert_eq!(sold_by(&fx, id).amount_in, 585 * UNIT);
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 415 * UNIT);
+    assert_eq!(fx.bal(&fx.watch, &fx.tw_id), 7 * UNIT);
+}
+
+#[test]
+fn a_paused_pool_does_not_hold_up_the_exit() {
+    let fx = Fx::new();
+    let pool = fx.pool(1_000_000);
+    let id = fx.ready_with(&[&pool]);
+    fx.router.set_rate(&95, &100);
+    pool.pause(&true);
+    assert!(pool.estimate_swap(&0, &1, &6_000_000_000) > 5_700_000_000); // it still quotes more
+    assert_eq!(fx.tw.preview(&id).part_at, Venue::Soroswap);
+    assert_eq!(fx.poke(id), PokeResult::Fired);
+    assert_eq!(sold_by(&fx, id).amount_in, 600 * UNIT);
+}
+
+/// And the other way round: with no Soroswap pool that pays, Aquarius alone is enough.
+#[test]
+fn aquarius_alone_is_enough() {
+    let fx = Fx::new();
+    let (small, big) = (fx.pool(100), fx.pool(1_000_000));
+    let id = fx.ready_with(&[&small, &big]);
+    fx.router.set_rate(&0, &1);
+    assert_eq!(fx.tw.preview(&id).part_at, on(&big));
+    assert_eq!(fx.poke(id), PokeResult::Fired);
+    assert_eq!(fx.bal(&fx.watch, &big.address), 1_000_600 * UNIT);
+}
+
+#[test]
+fn an_aquarius_pool_is_held_to_the_floor_too() {
+    let fx = Fx::new();
+    let pool = fx.pool(1_000_000);
+    let id = fx.ready_with(&[&pool]);
+    fx.router.set_rate(&0, &1);
+    pool.set_short(&900); // pays 0.909 where the floor is 0.9215
+    assert!(fx.tw.preview(&id).part_in > 0);
+    assert!(!fx.try_poke(id));
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 1_000 * UNIT);
+    assert_eq!(fx.tw.guard(&id).state, GuardState::Armed);
+}
+
+#[test]
+fn only_aquarius_pools_of_the_two_coins_can_be_named() {
+    let fx = Fx::new();
+    fx.env.mock_all_auths();
+    let (a, b, c) = (fx.pool(100), fx.pool(100), fx.pool(100));
+    // the same code and coins, but Aquarius never made it
+    let fake = fx.env.register(MockPool, (fx.watch.clone(), fx.exit.clone()));
+    // a real one, of another pair
+    let other = fx.env.register(MockPool, (fx.watch.clone(), Address::generate(&fx.env)));
+    fx.aquarius.list(&other);
+    let make = |pools: &[&Address]| {
+        let mut p = fx.params();
+        for pool in pools {
+            p.pools.push_back((*pool).clone());
+        }
+        fx.tw.try_create_guard(&fx.owner, &p)
+    };
+    for bad in [
+        &[&fake][..],
+        &[&other],
+        &[&a.address, &fake],
+        &[&a.address, &a.address],
+        &[&a.address, &b.address, &c.address],
+    ] {
+        assert_eq!(make(bad), Err(Ok(err(Error::BadPool))));
+    }
+    assert_eq!(TokenClient::new(&fx.env, &fx.watch).allowance(&fx.owner, &fx.tw_id), 0);
+    assert_eq!(make(&[&a.address, &b.address]), Ok(Ok(1)));
+    assert_eq!(fx.tw.guard(&1).pools.len(), 2);
 }
 
 #[test]

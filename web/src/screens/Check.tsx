@@ -29,9 +29,8 @@ type Row = {
   status: PegStatus;
   cur: '$' | '€';
   value: number;
-  /** Worth of what the pools would take now: on any exchange, and on the one Tripwire uses. */
+  /** Worth of what a guard could sell now: what the pool that takes most would take. */
   sells: number;
-  soroswap: number;
   alone: number;
   guarded: number;
 };
@@ -56,8 +55,7 @@ function figure(held: Holding[], board: Board, pools: Pool[], fall: number, line
     // a guard swaps when the price passes under the line: at the line, or now if it is already under
     const fires = fall < line;
     const exit = Math.min(line, p) * (1 - SLIP);
-    const share = (venue?: 'Soroswap') => Math.min(1, depthOf(pools, h.coin.sym, dollars, SLIP, venue) / h.balance);
-    const out = share();
+    const out = Math.min(1, depthOf(pools, h.coin.sym, dollars, SLIP) / h.balance);
     const lost = Math.max(0, p - fall);
     return {
       h,
@@ -66,7 +64,6 @@ function figure(held: Holding[], board: Board, pools: Pool[], fall: number, line
       cur,
       value: k * p,
       sells: k * p * out,
-      soroswap: k * p * share('Soroswap'),
       alone: k * lost,
       guarded: fires ? k * (out * Math.max(0, p - exit) + (1 - out) * lost) : k * lost,
     };
@@ -76,7 +73,7 @@ function figure(held: Holding[], board: Board, pools: Pool[], fall: number, line
 const money = (v: number, cur: string) => `${cur}${amount(v, v >= 100 ? 0 : 2)}`;
 
 /** How much of the wallet could leave right now. */
-function Depth({ all, sells, soroswap }: { all: number; sells: number; soroswap: number }) {
+function Depth({ all, sells }: { all: number; sells: number }) {
   const whole = sells > all * 0.995;
   return (
     <p className="say ck-note">
@@ -86,11 +83,6 @@ function Depth({ all, sells, soroswap }: { all: number; sells: number; soroswap:
         <>
           Stellar’s deepest pools would take <b>{money(sells, '$')}</b> of it now, within {SLIP * 100}%. The rest would leave in parts as they refill, and
           isn’t counted as guarded.
-        </>
-      )}{' '}
-      {soroswap < sells * 0.995 && (
-        <>
-          Tripwire swaps through Soroswap today, which would take {money(soroswap, '$')}. The depth is on Aquarius: that comes before mainnet.
         </>
       )}
     </p>
@@ -164,7 +156,7 @@ export function Check() {
 
   const rows = held && board && pools ? figure(held, board, pools, fall, line) : null;
   const usd = rows?.filter((r) => r.cur === '$') ?? [];
-  const sum = (k: 'value' | 'sells' | 'soroswap' | 'alone' | 'guarded') => usd.reduce((s, r) => s + r[k], 0);
+  const sum = (k: 'value' | 'sells' | 'alone' | 'guarded') => usd.reduce((s, r) => s + r[k], 0);
   const kept = rows ? sum('alone') - sum('guarded') : null;
   const fires = fall < line;
 
@@ -250,7 +242,7 @@ export function Check() {
                 </>
               )}
             </p>
-            {rows && fires && <Depth all={sum('value')} sells={sum('sells')} soroswap={sum('soroswap')} />}
+            {rows && fires && <Depth all={sum('value')} sells={sum('sells')} />}
             <p className="say ck-note">
               {LOWS[fall.toFixed(2)] ?? ''} A sudden gap would swap lower. {fall === 0.87 && <a href="#/march-2023">Watch that night</a>}
             </p>

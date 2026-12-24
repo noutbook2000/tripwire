@@ -4,8 +4,9 @@
 //! expiring allowance on one coin. If that coin's price, taken as the median of several
 //! independent SEP-40 oracles, stays below the holder's trigger for the holder's
 //! confirmation window, anyone can call `poke` and Tripwire pulls the coin, swaps it on
-//! Soroswap for the holder's exit coin with a slippage bound priced from the same
-//! oracles, and pays the result back to the holder (minus an optional keeper tip).
+//! Soroswap or Aquarius, whichever pays more, for the holder's exit coin with a slippage
+//! bound priced from the same oracles, and pays the result back to the holder (minus an
+//! optional keeper tip).
 //!
 //! Safety properties:
 //! * Funds never sit in Tripwire: they move only inside the firing transaction.
@@ -17,14 +18,14 @@
 //! * Tripwire will not swap into an exit coin that is itself below the trigger.
 //! * The swap must return at least the oracle-implied fair value minus the holder's
 //!   slippage limit, or the whole transaction reverts and the guard stays armed.
-//! * A pool too shallow for the whole amount does not block the exit: the guard sells the
-//!   part the pool takes at that floor and stays armed for the rest.
+//! * Pools too shallow for the whole amount do not block the exit: the guard sells the part
+//!   one pool takes at that floor, stays armed, and goes to whichever pool pays most next.
 #![no_std]
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, vec, Address, Env, IntoVal, Symbol, Vec,
+    panic_with_error, token, vec, Address, BytesN, Env, IntoVal, Map, Symbol, Vec,
 };
 
 // ───────────────────────────── external interfaces ─────────────────────────────
@@ -67,6 +68,22 @@ pub trait Router {
     ) -> Vec<i128>;
 }
 
+/// The part of the Aquarius router that Tripwire calls: the pools it has made for a set of coins.
+#[contractclient(name = "AquariusClient")]
+pub trait Aquarius {
+    fn get_pools(env: Env, tokens: Vec<Address>) -> Map<BytesN<32>, Address>;
+}
+
+/// The part of an Aquarius pool that Tripwire calls. A coin is named by its place among the
+/// pool's coins, which are in address order.
+#[contractclient(name = "AquariusPoolClient")]
+pub trait AquariusPool {
+    fn get_is_killed_swap(env: Env) -> bool;
+    fn estimate_swap(env: Env, in_idx: u32, out_idx: u32, in_amount: u128) -> u128;
+    fn estimate_swap_strict_receive(env: Env, in_idx: u32, out_idx: u32, out_amount: u128) -> u128;
+    fn swap(env: Env, user: Address, in_idx: u32, out_idx: u32, in_amount: u128, out_min: u128) -> u128;
+}
+
 // ───────────────────────────────────── types ─────────────────────────────────────
 
 /// Internal price scale: 14 decimals, 1.00 USD = 10^14 (same as Reflector).
@@ -82,6 +99,8 @@ pub const MAX_TIP_BPS: u32 = 100;
 pub const MAX_SLIPPAGE_BPS: u32 = 1_000;
 pub const MAX_CONFIRM_SECS: u64 = 7 * 24 * 3_600;
 pub const MAX_PATH: u32 = 4;
+/// Most Aquarius pools one guard may name. Every pool is asked its price at every size.
+pub const MAX_POOLS: u32 = 2;
 pub const MAX_GUARDS_PER_OWNER: u32 = 20;
 /// A firing guard tries the whole amount, then a half, a quarter and so on, this many times:
 /// the smallest part it sells is 1/1024 of what it holds.
@@ -188,8 +207,10 @@ pub struct NewGuard {
     pub watch: Address,
     /// The coin to flee into.
     pub exit: Address,
-    /// Swap route: watch first, exit last.
+    /// Swap route on Soroswap: watch first, exit last.
     pub path: Vec<Address>,
+    /// Aquarius pools of the two coins to try as well (may be empty).
+    pub pools: Vec<Address>,
     /// Fire when the median price is below this (14 decimals).
     pub trigger: i128,
     /// The price must still be below the trigger this many seconds after arming.
@@ -212,6 +233,7 @@ pub struct Guard {
     pub watch: Address,
     pub exit: Address,
     pub path: Vec<Address>,
+    pub pools: Vec<Address>,
     pub trigger: i128,
     pub confirm_secs: u64,
     pub max_slippage_bps: u32,
@@ -237,6 +259,18 @@ pub enum Outcome {
     Fired(FireRecord),
 }
 
+/// Where a guard sells.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Venue {
+    /// Nowhere for now: no pool pays enough (only a preview says this).
+    None,
+    /// Along the guard's path.
+    Soroswap,
+    /// In one of the guard's pools.
+    Aquarius(Address),
+}
+
 /// What a `poke` did.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,7 +287,7 @@ pub enum PokeResult {
     Disarmed,
     /// The swap ran and the guard is done.
     Fired,
-    /// The pool took only a part at a fair price. The guard stays armed for the rest.
+    /// No pool took more than a part at a fair price. The guard stays armed for the rest.
     FiredPart,
 }
 
@@ -269,12 +303,14 @@ pub struct Preview {
     pub fair_out: i128,
     /// Least a swap of all of it may return.
     pub min_out: i128,
-    /// What the pool would return for all of it now (0 if the quote failed).
+    /// The most one pool would return for all of it now (0 if none gave a quote).
     pub quote_out: i128,
-    /// The part one firing poke would swap now: all of it, less, or 0 if the pool pays too little.
+    /// The part one firing poke would swap now: all of it, less, or 0 if every pool pays too little.
     pub part_in: i128,
     /// What the pool would return for that part.
     pub part_out: i128,
+    /// Where that part would go.
+    pub part_at: Venue,
     /// Seconds left until a firing poke is possible (0 if it is possible now).
     pub fires_in: u64,
 }
@@ -298,6 +334,7 @@ pub enum Error {
     NothingToMove = 13,
     ExitUnhealthy = 14,
     SwapShort = 15,
+    BadPool = 16,
 }
 
 #[contracttype]
@@ -305,6 +342,7 @@ pub enum Error {
 enum Key {
     Admin,
     Router,
+    Aquarius,
     NextId,
     Markets,
     Market(Address),
@@ -375,6 +413,7 @@ pub struct GuardFired {
     pub keeper: Address,
     /// Still to be sold; 0 when the guard is done.
     pub left: i128,
+    pub at: Venue,
 }
 
 #[contractevent]
@@ -391,11 +430,13 @@ pub struct Tripwire;
 
 #[contractimpl]
 impl Tripwire {
-    /// `router` is fixed for the life of the contract, so no one can later redirect swaps.
-    pub fn __constructor(env: Env, admin: Address, router: Address) {
+    /// `router` (Soroswap's) and `aquarius` (the Aquarius router) are fixed for the life of the
+    /// contract, so no one can later redirect swaps.
+    pub fn __constructor(env: Env, admin: Address, router: Address, aquarius: Address) {
         let s = env.storage().instance();
         s.set(&Key::Admin, &admin);
         s.set(&Key::Router, &router);
+        s.set(&Key::Aquarius, &aquarius);
         s.set(&Key::NextId, &1u64);
         s.set(&Key::Markets, &Vec::<Address>::new(&env));
     }
@@ -492,6 +533,7 @@ impl Tripwire {
         {
             panic_with_error!(&env, Error::BadPath);
         }
+        check_pools(&env, &p);
         if p.confirm_secs > MAX_CONFIRM_SECS
             || p.max_slippage_bps > MAX_SLIPPAGE_BPS
             || p.tip_bps > MAX_TIP_BPS
@@ -542,6 +584,7 @@ impl Tripwire {
             watch: p.watch.clone(),
             exit: p.exit.clone(),
             path: p.path,
+            pools: p.pools,
             trigger: p.trigger,
             confirm_secs: p.confirm_secs,
             max_slippage_bps: p.max_slippage_bps,
@@ -659,10 +702,12 @@ impl Tripwire {
         } else {
             (0, 0)
         };
-        let r = RouterClient::new(&env, &router(&env));
-        let quote_out = if amount_in > 0 { quote(&r, &g, amount_in) } else { 0 };
-        let part = if fair_out > 0 { part_now(&env, &g, &r, amount_in, hw.price, he.price) } else { None };
-        let (part_in, part_out) = part.map_or((0, 0), |p| (p.amount, p.quote));
+        let venues = venues(&env, &g);
+        let quote_out = if amount_in > 0 { best(&env, &g, &venues, amount_in, 1).map_or(0, |b| b.1) } else { 0 };
+        let part =
+            if fair_out > 0 { part_now(&env, &g, &venues, amount_in, hw.price, he.price) } else { None };
+        let (part_in, part_out, part_at) =
+            part.map_or((0, 0, Venue::None), |p| (p.amount, p.quote, p.at));
         let now = env.ledger().timestamp();
         let fires_in = if g.state == GuardState::Armed && now < g.armed_at + g.confirm_secs {
             g.armed_at + g.confirm_secs - now
@@ -671,7 +716,7 @@ impl Tripwire {
         } else {
             0
         };
-        Preview { watch: hw, exit: he, amount_in, fair_out, min_out, quote_out, part_in, part_out, fires_in }
+        Preview { watch: hw, exit: he, amount_in, fair_out, min_out, quote_out, part_in, part_out, part_at, fires_in }
     }
 
     pub fn guard(env: Env, id: u64) -> Guard {
@@ -728,6 +773,10 @@ impl Tripwire {
     pub fn router(env: Env) -> Address {
         router(&env)
     }
+
+    pub fn aquarius(env: Env) -> Address {
+        aquarius(&env)
+    }
 }
 
 // ───────────────────────────────── internals ─────────────────────────────────
@@ -738,6 +787,10 @@ fn admin(env: &Env) -> Address {
 
 fn router(env: &Env) -> Address {
     env.storage().instance().get(&Key::Router).unwrap()
+}
+
+fn aquarius(env: &Env) -> Address {
+    env.storage().instance().get(&Key::Aquarius).unwrap()
 }
 
 fn market(env: &Env, token: &Address) -> Feed {
@@ -920,38 +973,171 @@ fn floor_of(env: &Env, g: &Guard, amount_in: i128, p_watch: i128, p_exit: i128) 
     fair_value(env, g, amount_in, p_watch, p_exit) * (10_000 - g.max_slippage_bps as i128) / 10_000
 }
 
-/// What the pool would return for `amount_in` now (0 if it can't say).
-fn quote(r: &RouterClient, g: &Guard, amount_in: i128) -> i128 {
-    match r.try_router_get_amounts_out(&amount_in, &g.path) {
-        Ok(Ok(v)) => v.last().unwrap_or(0),
-        _ => 0,
+/// A guard may name only pools the Aquarius router made for exactly these two coins. They are
+/// named when the guard is made, not looked up when it fires: anyone can open a pool on Aquarius,
+/// and a crowd of them must not make a firing guard too dear to run.
+fn check_pools(env: &Env, p: &NewGuard) {
+    if p.pools.is_empty() {
+        return;
+    }
+    let (watch, exit) = (p.watch.clone(), p.exit.clone());
+    let coins = if watch < exit { vec![env, watch, exit] } else { vec![env, exit, watch] };
+    let known = AquariusClient::new(env, &aquarius(env)).get_pools(&coins).values();
+    for (i, pool) in p.pools.iter().enumerate() {
+        if i as u32 >= MAX_POOLS || !known.contains(&pool) || p.pools.first_index_of(&pool) != Some(i as u32) {
+            panic_with_error!(env, Error::BadPool);
+        }
     }
 }
 
-/// An amount the pool takes at the holder's floor.
+/// The places of the watched and the exit coin in an Aquarius pool of the two.
+fn places(g: &Guard) -> (u32, u32) {
+    if g.watch < g.exit {
+        (0, 1)
+    } else {
+        (1, 0)
+    }
+}
+
+/// Where the guard can sell now. A pool Aquarius has paused still quotes, and then refuses the
+/// swap: left in, it would hold up a guard that another pool would serve.
+///
+/// With each goes the most it could pay out: what an Aquarius pool holds of the exit coin. Such a
+/// pool can be dear to ask, dearest about amounts beyond its means, and there the answer is known.
+fn venues(env: &Env, g: &Guard) -> Vec<(Venue, i128)> {
+    let mut out = vec![env, (Venue::Soroswap, i128::MAX)];
+    for pool in g.pools.iter() {
+        if let Ok(Ok(false)) = AquariusPoolClient::new(env, &pool).try_get_is_killed_swap() {
+            let holds = token::Client::new(env, &g.exit).balance(&pool);
+            out.push_back((Venue::Aquarius(pool), holds));
+        }
+    }
+    out
+}
+
+/// What a venue would return for `amount_in` now (0 if it can't say).
+fn quote(env: &Env, g: &Guard, at: &Venue, amount_in: i128) -> i128 {
+    match at {
+        Venue::None => 0,
+        Venue::Soroswap => {
+            match RouterClient::new(env, &router(env)).try_router_get_amounts_out(&amount_in, &g.path) {
+                Ok(Ok(v)) => v.last().unwrap_or(0),
+                _ => 0,
+            }
+        }
+        Venue::Aquarius(pool) => {
+            let (from, to) = places(g);
+            match AquariusPoolClient::new(env, pool).try_estimate_swap(&from, &to, &(amount_in as u128)) {
+                Ok(Ok(v)) => i128::try_from(v).unwrap_or(0),
+                _ => 0,
+            }
+        }
+    }
+}
+
+/// The venue that pays most for `amount_in`, and what it pays, if that is at least `min_out`.
+fn best(env: &Env, g: &Guard, venues: &Vec<(Venue, i128)>, amount_in: i128, min_out: i128) -> Option<(Venue, i128)> {
+    let mut best: Option<(Venue, i128)> = None;
+    for (at, holds) in venues.iter() {
+        if holds < min_out {
+            continue;
+        }
+        let pays = quote(env, g, &at, amount_in);
+        if pays >= min_out && best.as_ref().is_none_or(|b| pays > b.1) {
+            best = Some((at, pays));
+        }
+    }
+    best
+}
+
+/// How much of `amount` a venue that pays `pays` for it would really take. An Aquarius pool with
+/// price ranges takes what its ranges hold and gives the rest back as change. Asked to sell only
+/// what it takes, the guard keeps its allowance, and so its watch, over the rest.
+fn takes(env: &Env, g: &Guard, at: &Venue, amount: i128, pays: i128) -> i128 {
+    let Venue::Aquarius(pool) = at else { return amount };
+    let (from, to) = places(g);
+    let need = match AquariusPoolClient::new(env, pool).try_estimate_swap_strict_receive(&from, &to, &(pays as u128)) {
+        Ok(Ok(v)) => i128::try_from(v).unwrap_or(amount),
+        _ => amount,
+    };
+    // within 0.1% it is rounding, not a pool that ran dry
+    if need > 0 && need < amount - amount / 1_000 {
+        need
+    } else {
+        amount
+    }
+}
+
+/// An amount one venue takes at the holder's floor.
 struct Part {
     amount: i128,
     min_out: i128,
     quote: i128,
+    at: Venue,
 }
 
-/// The first of all, a half, a quarter … of `all` that the pool takes at the floor, or none.
-/// The contract picks the size, not the keeper, so nobody can choose to sell someone's coins in
-/// crumbs. The quote only picks it: the swap itself is still held to `min_out`.
-fn part_now(env: &Env, g: &Guard, r: &RouterClient, all: i128, p_watch: i128, p_exit: i128) -> Option<Part> {
-    let mut amount = all;
-    for _ in 0..=MAX_HALVINGS {
+/// The biggest of all, a half, a quarter … of `all` that some venue takes at the floor, or none.
+/// The contract picks the size and the venue, not the keeper, so nobody can choose to sell
+/// someone's coins in crumbs or in the worse pool. The quotes only pick them: the swap itself is
+/// still held to `min_out`.
+///
+/// A pool pays less for each coin the more it is given, so a size that is refused rules out every
+/// bigger one. After `all`, the search halves the sizes that are left: five at most are asked
+/// about, not eleven, and a poke stays within what one transaction may cost.
+fn part_now(
+    env: &Env,
+    g: &Guard,
+    venues: &Vec<(Venue, i128)>,
+    all: i128,
+    p_watch: i128,
+    p_exit: i128,
+) -> Option<Part> {
+    let offer = |amount: i128| {
         let min_out = floor_of(env, g, amount, p_watch, p_exit);
         if min_out <= 0 {
             return None;
         }
-        let quote = quote(r, g, amount);
-        if quote >= min_out {
-            return Some(Part { amount, min_out, quote });
-        }
-        amount /= 2;
+        let (at, quote) = best(env, g, venues, amount, min_out)?;
+        let amount = takes(env, g, &at, amount, quote);
+        let min_out = floor_of(env, g, amount, p_watch, p_exit);
+        Some(Part { amount, min_out, quote, at })
+    };
+    if let Some(part) = offer(all) {
+        return Some(part);
     }
-    None
+    // a part so small that its floor rounds to nothing is no part
+    let (mut low, mut high) = (1, MAX_HALVINGS);
+    while high > 0 && floor_of(env, g, all >> high, p_watch, p_exit) <= 0 {
+        high -= 1;
+    }
+    let mut found = None;
+    while low <= high {
+        let halvings = (low + high) / 2;
+        match offer(all >> halvings) {
+            Some(part) => {
+                found = Some(part);
+                high = halvings - 1;
+            }
+            None => low = halvings + 1,
+        }
+    }
+    found
+}
+
+/// Lets the very next contract call move `amount` of the watched coin from us to `to`, once.
+/// Nothing may run in between.
+fn allow_next(env: &Env, g: &Guard, me: &Address, to: Address, amount: i128) {
+    env.authorize_as_current_contract(vec![
+        env,
+        InvokerContractAuthEntry::Contract(SubContractInvocation {
+            context: ContractContext {
+                contract: g.watch.clone(),
+                fn_name: Symbol::new(env, "transfer"),
+                args: (me.clone(), to, amount).into_val(env),
+            },
+            sub_invocations: vec![env],
+        }),
+    ]);
 }
 
 fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) -> PokeResult {
@@ -967,36 +1153,42 @@ fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) -> PokeResult {
     if all <= 0 {
         panic_with_error!(env, Error::NothingToMove);
     }
-    let r = RouterClient::new(env, &router(env));
-    let Some(Part { amount, min_out, .. }) = part_now(env, g, &r, all, hw.price, he.price) else {
+    let venues = venues(env, g);
+    let Some(Part { amount, min_out, at, .. }) = part_now(env, g, &venues, all, hw.price, he.price) else {
         panic_with_error!(env, Error::SwapShort)
     };
     let left = all - amount;
 
     // pull the coin from the holder (the capped allowance set at creation)
+    let kept = watch.balance(&me);
     watch.transfer_from(&me, &g.owner, &me, &amount);
 
-    // let the router move it from us to the first pair, and swap
-    let pair = r.router_pair_for(&g.path.get(0).unwrap(), &g.path.get(1).unwrap());
     let before = exit.balance(&me);
     let now = env.ledger().timestamp();
-    // applies to the very next contract call, so nothing may run in between
-    env.authorize_as_current_contract(vec![
-        env,
-        InvokerContractAuthEntry::Contract(SubContractInvocation {
-            context: ContractContext {
-                contract: g.watch.clone(),
-                fn_name: Symbol::new(env, "transfer"),
-                args: (me.clone(), pair, amount).into_val(env),
-            },
-            sub_invocations: vec![env],
-        }),
-    ]);
-    r.swap_exact_tokens_for_tokens(&amount, &min_out, &g.path, &me, &(now + SWAP_DEADLINE));
+    match &at {
+        Venue::None => {}
+        Venue::Soroswap => {
+            let r = RouterClient::new(env, &router(env));
+            let pair = r.router_pair_for(&g.path.get(0).unwrap(), &g.path.get(1).unwrap());
+            allow_next(env, g, &me, pair, amount);
+            r.swap_exact_tokens_for_tokens(&amount, &min_out, &g.path, &me, &(now + SWAP_DEADLINE));
+        }
+        Venue::Aquarius(pool) => {
+            let (from, to) = places(g);
+            allow_next(env, g, &me, pool.clone(), amount);
+            AquariusPoolClient::new(env, pool).swap(&me, &from, &to, &(amount as u128), &(min_out as u128));
+        }
+    }
     let out = exit.balance(&me) - before;
     if out < min_out {
         panic_with_error!(env, Error::SwapShort);
     }
+    // change from a pool that took less than it was given belongs to the holder, never to us
+    let change = watch.balance(&me) - kept;
+    if change > 0 {
+        watch.transfer(&me, &g.owner, &change);
+    }
+    let amount = amount - change;
 
     let tip = out * g.tip_bps as i128 / 10_000;
     exit.transfer(&me, &g.owner, &(out - tip));
@@ -1033,6 +1225,7 @@ fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) -> PokeResult {
         tip,
         keeper: keeper.clone(),
         left,
+        at,
     }
     .publish(env);
     if left == 0 {

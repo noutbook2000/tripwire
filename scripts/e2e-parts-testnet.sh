@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A guard too big for the pool, on testnet, against the real Soroswap pool: the price drops to
+# A guard too big for the pool, on testnet, on Soroswap alone (no Aquarius pools): the price drops to
 # $0.98 and the holder accepts only 0.1% slippage on 3,000 DUSD, more than the pool takes at that
 # price. The guard sells what fits and stays armed; the keeper refills the demo pool from the faucet
 # and pokes again until everything is out. Run scripts/e2e-testnet.sh first: it fills the holder.
@@ -36,7 +36,7 @@ trap 'say "feeds back to 1.00"; feeds "$DUSD" 100000000000000' EXIT
 say "feeds at 1.00, then a guard on 3,000 DUSD: line at 0.985, no wait, 0.1% slippage"
 feeds "$SAFE" 100000000000000; feeds "$DUSD" 100000000000000
 EXP=$(( $(ledger) + 100000 ))
-P="{\"watch\":\"$DUSD\",\"exit\":\"$SAFE\",\"path\":[\"$DUSD\",\"$SAFE\"],\"trigger\":\"98500000000000\",\"confirm_secs\":0,\"max_slippage_bps\":10,\"tip_bps\":10,\"cap\":\"$CAP\",\"expiration_ledger\":$EXP}"
+P="{\"watch\":\"$DUSD\",\"exit\":\"$SAFE\",\"path\":[\"$DUSD\",\"$SAFE\"],\"pools\":[],\"trigger\":\"98500000000000\",\"confirm_secs\":0,\"max_slippage_bps\":10,\"tip_bps\":10,\"cap\":\"$CAP\",\"expiration_ledger\":$EXP}"
 ID=$(as "$HOLDER" "$TW" -- create_guard --owner "$H" --p "$P" | tr -d '"')
 echo "guard #$ID: $(state)"
 

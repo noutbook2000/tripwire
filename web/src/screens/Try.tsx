@@ -334,7 +334,7 @@ export function Try() {
           : left > 0
             ? `Tripwire waits ${confirm} seconds to be sure the drop is real, then swaps your DUSD for SAFE.`
             : part
-              ? `${amount(part.amount_in, 0)} DUSD became ${amount(part.amount_out)} SAFE. The pool can’t take the rest at a fair price yet, so it goes in parts.`
+              ? `${amount(part.amount_in, 0)} DUSD became ${amount(part.amount_out)} SAFE. No pool takes the rest at a fair price in one go, so it leaves in parts.`
               : 'Swapping your DUSD for SAFE now.',
     },
     out: {

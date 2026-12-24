@@ -40,8 +40,8 @@ sign-up ([`keeper/alerts.mjs`](../keeper/alerts.mjs)). Each owner has a topic, `
 | `guard_created` | **Guard #21 drawn.** Watching DUSD with your line at 0.970, up to 1,000 DUSD. You will get a message here if it falls under. |
 | `guard_armed` | **Guard #20 armed: DUSD at 0.950.** DUSD is under your line at 0.970. If it stays under for 2 min, Tripwire swaps it into SAFE. |
 | `guard_disarmed` | **Guard #20 stood down.** DUSD is back at 0.990, above your line at 0.970. Still watching. |
-| `guard_fired` | **Guard #20 fired.** 1,000 DUSD swapped for 986.18 SAFE at 0.950, sent to your wallet. |
-| `guard_fired`, some left | **Guard #20 sold a part.** 500 DUSD swapped for 471.03 SAFE at 0.950, sent to your wallet. The pool can't take the other 500 DUSD at a fair price yet: they go as it refills, or stay yours if DUSD comes back over your line. |
+| `guard_fired` | **Guard #20 fired.** 1,000 DUSD swapped for 986.18 SAFE on Soroswap at 0.950, sent to your wallet. |
+| `guard_fired`, some left | **Guard #20 sold a part.** 500 DUSD swapped for 471.03 SAFE on Aquarius at 0.950, sent to your wallet. No pool takes the other 500 DUSD at a fair price in the same swap: they go next, or as the pools refill, or stay yours if DUSD comes back over your line. |
 | `guard_cancelled` | **Guard #21 cancelled.** Tripwire can no longer move your DUSD: the allowance is back to zero. |
 
 Armed and fired go out at high priority. Tapping a push opens its transaction on Stellar Expert.

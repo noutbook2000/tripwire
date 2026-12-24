@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys a new Tripwire contract onto the demo that is already on testnet (the two demo
-# stablecoins, the three open feeds and the Soroswap pool in deployments/testnet.json),
+# stablecoins, the three open feeds and the pools in deployments/testnet.json),
 # sets the same two markets, and points deployments/testnet.json at the new contract.
 # Tripwire has no upgrade function, on purpose: nobody can change the rules under a live
 # guard. A fix to the contract therefore ships as a new contract.
@@ -16,7 +16,7 @@ D=deployments/testnet.json
 MAX_AGE=259200   # 3 days: demo feeds are only written when someone moves them
 MAX_DEV=200      # a feed more than 2% off the median is ignored
 j() { python3 -c "import json; d=json.load(open('$D')); print($1)"; }
-ROUTER=$(j 'd["router"]'); OLD=$(j 'd["tripwire"]')
+ROUTER=$(j 'd["router"]'); AQUARIUS=$(j 'd["aquarius"]'); OLD=$(j 'd["tripwire"]')
 FA=$(j 'd["feeds"][0]'); FB=$(j 'd["feeds"][1]'); FC=$(j 'd["feeds"][2]')
 
 say() { printf '\n== %s\n' "$*"; }
@@ -26,7 +26,7 @@ stellar contract build >/dev/null
 
 say "tripwire"
 TW=$(stellar contract deploy --network $NET --source-account "$ADMIN" \
-  --wasm target/wasm32v1-none/release/tripwire.wasm -- --admin "$ADMIN_ADDR" --router "$ROUTER")
+  --wasm target/wasm32v1-none/release/tripwire.wasm -- --admin "$ADMIN_ADDR" --router "$ROUTER" --aquarius "$AQUARIUS")
 echo "tripwire $TW (was $OLD)"
 
 say "markets"

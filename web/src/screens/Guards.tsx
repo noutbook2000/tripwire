@@ -9,6 +9,7 @@ import {
   DUSD,
   explain,
   faucet,
+  exchange,
   guardsOf,
   health,
   latestLedger,
@@ -294,20 +295,21 @@ export function Guards() {
     const days = ledger ? Math.floor(((guard.expiration_ledger - ledger) * LEDGER_SECS) / 86_400) : null;
     const amt = amount(p?.amount_in ?? guard.cap, 0);
     const done = sold(guard); // a part is out already, the rest still waits
-    // what one swap would do now, after the tip
+    // what one swap would do now, after the tip, and where
+    const at = exchange(p?.part_at);
     const pays = p ? amount(p.part_out - (p.part_out * BigInt(guard.tip_bps)) / 10_000n) : '';
     const paysNow = p && p.watch.ok && p.exit.ok && p.amount_in > 0n && (
       <>
         {' '}
         {p.part_in === 0n ? (
-          'Right now the pool pays less than your limit, so it would wait.'
+          'Right now every pool pays less than your limit, so it would wait.'
         ) : p.part_in < p.amount_in ? (
           <>
-            Right now the pool would take {amount(p.part_in, 0)} DUSD for <b>{pays} SAFE</b>, and the rest in parts as it refills.
+            Right now {at} would take {amount(p.part_in, 0)} DUSD for <b>{pays} SAFE</b>. The rest goes in parts, wherever it pays most.
           </>
         ) : (
           <>
-            Right now {amt} DUSD would get you <b>{pays} SAFE</b>.
+            Right now {amt} DUSD would get you <b>{pays} SAFE</b> on {at}.
           </>
         )}
       </>
@@ -336,8 +338,8 @@ export function Guards() {
         <>
           {amount(done.amount_in, 0)} DUSD became <b>{amount(done.amount_out)} SAFE</b>.{' '}
           {p && p.part_in > 0n
-            ? `The pool can take ${amount(p.part_in, 0)} of the other ${amt} now, for ${pays} SAFE.`
-            : `The other ${amt} wait until the pool pays a fair price again.`}{' '}
+            ? `${at} can take ${amount(p.part_in, 0)} of the other ${amt} now, for ${pays} SAFE.`
+            : `The other ${amt} wait until a pool pays a fair price again.`}{' '}
           If DUSD comes back over your line, the rest stays yours.
         </>
       );
@@ -741,7 +743,8 @@ function describe(e: TwEvent, mine: boolean) {
     case 'guard_fired':
       return (
         <>
-          <b>{d.left ? 'Sold a part:' : 'Fired'}</b> {amount(d.amount_in as bigint)} DUSD swapped for {amount(d.amount_out as bigint)} SAFE
+          <b>{d.left ? 'Sold a part:' : 'Fired'}</b> {amount(d.amount_in as bigint)} DUSD swapped for {amount(d.amount_out as bigint)} SAFE on{' '}
+          {exchange(d.at)}
           {d.left ? `, ${amount(d.left as bigint)} left` : ''} {you}
         </>
       );

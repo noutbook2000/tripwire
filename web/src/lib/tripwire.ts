@@ -26,7 +26,9 @@ export type Guard = {
   owner: string;
   watch: string;
   exit: string;
+  /** The route on Soroswap, and the Aquarius pools to try as well. */
   path: string[];
+  pools: string[];
   trigger: bigint;
   confirm_secs: bigint;
   max_slippage_bps: number;
@@ -38,6 +40,10 @@ export type Guard = {
   armed_at: bigint;
   outcome: ['None'] | ['Fired', FireRecord];
 };
+/** Where a guard sells: on Soroswap, in an Aquarius pool, or nowhere for now. */
+export type Venue = ['None'] | ['Soroswap'] | ['Aquarius', string];
+/** The exchange's name, for a sentence. */
+export const exchange = (at: unknown) => (tag<string>(at) === 'Aquarius' ? 'Aquarius' : 'Soroswap');
 export type Preview = {
   watch: Health;
   exit: Health;
@@ -45,9 +51,10 @@ export type Preview = {
   fair_out: bigint;
   min_out: bigint;
   quote_out: bigint;
-  /** What one firing poke would swap now: all of it, a part, or 0 when the pool pays too little. */
+  /** What one firing poke would swap now: all of it, a part, or 0 when every pool pays too little. */
   part_in: bigint;
   part_out: bigint;
+  part_at: Venue;
   fires_in: bigint;
 };
 
@@ -155,6 +162,7 @@ export async function createGuard(w: Signer, p: NewGuard): Promise<Sent> {
     watch: sv.addr(DUSD),
     exit: sv.addr(SAFE),
     path: sv.vec([sv.addr(DUSD), sv.addr(SAFE)]),
+    pools: sv.vec(TESTNET.pools.map(sv.addr)),
     trigger: sv.i128(BigInt(Math.round(p.trigger * 1e6)) * 100_000_000n),
     confirm_secs: sv.u64(p.confirmSecs),
     max_slippage_bps: sv.u32(p.slippageBps),
@@ -173,8 +181,8 @@ export const setFeed = (w: Signer, feed: string, token: string, p14: bigint) =>
   invoke(testnet, w, feed, 'set_price', [sv.addr(w.address), sv.stellarAsset(token), sv.i128(p14)]);
 
 /**
- * Swap the exit coin back into the guarded one through the same Soroswap pool, so the demo can run
- * again without the hourly faucet and the pool returns to balance. Accepts up to 3% under the quote.
+ * Swap the exit coin back into the guarded one through the Soroswap pool, so the demo can run
+ * again without the hourly faucet and the pools return to balance. Accepts up to 3% under the quote.
  */
 export async function swapBack(w: Signer, amountIn: bigint): Promise<Sent> {
   const path = [sv.addr(SAFE), sv.addr(DUSD)];

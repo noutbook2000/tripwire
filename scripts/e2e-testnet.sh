@@ -38,7 +38,7 @@ echo "DUSD $(bal $DUSD $H)  SAFE $(bal $SAFE $H)"
 
 say "holder creates a guard: fire below 0.97, confirm ${CONFIRM}s, max 3% slippage, 0.1% tip, cap 500"
 EXP=$(( $(ledger) + 100000 ))
-P="{\"watch\":\"$DUSD\",\"exit\":\"$SAFE\",\"path\":[\"$DUSD\",\"$SAFE\"],\"trigger\":\"97000000000000\",\"confirm_secs\":$CONFIRM,\"max_slippage_bps\":300,\"tip_bps\":10,\"cap\":\"5000000000\",\"expiration_ledger\":$EXP}"
+P="{\"watch\":\"$DUSD\",\"exit\":\"$SAFE\",\"path\":[\"$DUSD\",\"$SAFE\"],\"pools\":[],\"trigger\":\"97000000000000\",\"confirm_secs\":$CONFIRM,\"max_slippage_bps\":300,\"tip_bps\":10,\"cap\":\"5000000000\",\"expiration_ledger\":$EXP}"
 ID=$(as "$HOLDER" $TW -- create_guard --owner "$H" --p "$P" | tr -d '"')
 echo "guard #$ID"
 as "$HOLDER" $TW --send=no -- guard --id "$ID" | python3 -c 'import json,sys; g=json.load(sys.stdin); print("state", g["state"], "cap", g["cap"])'
