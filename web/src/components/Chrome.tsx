@@ -39,9 +39,9 @@ export function Nav() {
 export function AppBar({ here, children }: { here: 'try' | 'guards' | 'check' | 'march'; children?: ReactNode }) {
   return (
     <header className="lab-bar app-bar wrap">
-      <a className="brand" href="#/">
+      <a className="brand" href="#/" aria-label="Tripwire, home">
         <Logo />
-        Tripwire
+        <span className="brand-name">Tripwire</span>
       </a>
       <nav className="app-nav">
         <a href="#/try" className={here === 'try' ? 'on' : undefined} aria-current={here === 'try' ? 'page' : undefined}>

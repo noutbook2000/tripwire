@@ -583,6 +583,10 @@ label.big-num { cursor: text; }
 }
 
 /* the narrowest phones: the bar holds the logo, two links and the wallet */
+/* a phone's bar with a balance in it: the mark alone leads home */
+@media (max-width: 480px) {
+  main:not(.ck) .app-bar:has(> .purse) .brand-name { display: none; }
+}
 @media (max-width: 380px) {
   .app-nav { gap: 12px; margin-right: 10px; padding-left: 8px; }
   .purse { font-size: 14px; }
