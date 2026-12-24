@@ -2,7 +2,7 @@
 
 What could go wrong with a Tripwire guard, what stops it, what is left over, and where it is
 tested. This covers the contract deployed on testnet
-(`CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL`), the keeper and the site. Nothing here
+(`CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK`), the keeper and the site. Nothing here
 has been audited.
 
 ## What a guard may do
@@ -36,7 +36,7 @@ Everything below is about keeping it to that.
 | **Oracle lags a fast crash** | Same floor: while the pool is far below the oracle price, the swap reverts. | The guard sells once the oracles catch up, at the lower price, or never if the pool stays below the floor. A gap is not a stop-loss order. | same |
 | **The exit coin is sinking too** | A guard will not fire while the exit coin's own price is under the line (`ExitUnhealthy`). It stays armed. | The owner holds the watched coin until the exit coin recovers. | `guards_fire_only_after_the_wait_and_never_below_the_floor`, `will_not_flee_into_a_sinking_exit` |
 | **A short dip** sets it off | The line must stay crossed for the whole wait (30 s, 2 min or 10 min on the site, up to 7 days in the contract). A poke above the line disarms it. | A dip longer than the wait still fires. | `guards_fire_only_after_the_wait_and_never_below_the_floor`, `recovery_disarms`, `depeg_arms_waits_then_fires` |
-| **Nobody pokes** | `poke` is open to anyone and pays the tip. The keeper runs on GitHub Actions in 55-minute watches, one pass every 20 s; the site has *Run the keeper now*; `keeper.mjs` runs anywhere. | GitHub schedules are best effort. On mainnet a guard would rely on tips, or on its owner running a keeper. | live: the keeper armed and fired guards with no page open, on this contract too (README, [The keeper](../README.md#the-keeper)) |
+| **Nobody pokes** | `poke` is open to anyone and pays the tip. The keeper runs on GitHub Actions in 55-minute watches, one pass every 20 s; the site has *Run the keeper now*; `keeper.mjs` runs anywhere. | GitHub schedules are best effort. On mainnet a guard would rely on tips, or on its owner running a keeper. | live: the keeper armed and fired guards with no page open, on the contracts before this one (README, [The keeper](../README.md#the-keeper)) |
 | **A hostile keeper** | It can only call `poke`; the contract decides what happens. It gets the tip set in the guard and nothing else. It can't choose the size of a part. | It chooses when to poke within the rules, so it could pair a poke with a sandwich (see pool manipulation), or push the pool down first so that only a small part fits. That part still clears the floor, and the rest stays guarded. | `guards_fire_only_after_the_wait_and_never_below_the_floor` (checks the owner's and the keeper's payouts on every fire) |
 | **The admin key** is lost or stolen | The admin can add, change or remove markets and hand over the admin role. Each guard copies its oracle set when it is created, so this changes only guards drawn later. The router is fixed in the constructor. There is no upgrade function. | A thief could point a market at feeds it controls, and guards drawn after that would trust them. A guard's oracle set can be read before drawing (`market`) and after (`guard`). | `admin_changes_do_not_touch_existing_guards` |
 | **The allowance** is abused | It is capped and expires at a ledger the owner picks. It is given only to the Tripwire contract, whose code cannot change, and `cancel_guard` sets it back to zero (cancel reads no price, so it works whatever the oracles do). | While a guard is live, the contract may sell up to the cap. That is the point of the guard. | `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`, `moves_only_what_the_owner_still_has`, `expired_guard_is_not_live`, and the random guard test (never more than the cap or the balance) |
@@ -113,7 +113,8 @@ coins, feeds and pool. Guards drawn on an earlier contract stay there.
   Then the contract was put back.
 - **Bigger runs:** `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release` passes
   (about 4 minutes).
-- **On testnet:** [`scripts/e2e-testnet.sh`](../scripts/e2e-testnet.sh) against the real
-  Soroswap router; recorded in [`docs/testnet-run.md`](testnet-run.md).
+- **On testnet:** [`scripts/e2e-testnet.sh`](../scripts/e2e-testnet.sh) and
+  [`scripts/e2e-parts-testnet.sh`](../scripts/e2e-parts-testnet.sh) against the real Soroswap router;
+  recorded in [`docs/testnet-run.md`](testnet-run.md).
 - **The deployed code is this code:** the README shows how to rebuild the wasm and compare it
   with the one on chain.

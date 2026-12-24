@@ -62,12 +62,12 @@ Each promise on the site, and where to check it:
 
 | Claim | Check |
 | --- | --- |
-| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([04179670…](https://stellar.expert/explorer/testnet/tx/04179670808230f83def7ce60efc47a65087fd02e04eb129777b565cc2cf83a2)); coins move inside the firing transaction ([bb8f8c42…](https://stellar.expert/explorer/testnet/tx/bb8f8c42dcbe2a6bd43008d604173bc8d0293fd1931741888e3af09b23d6a4cf)); `cancel_guard` sets the allowance back to zero ([684c0f0b…](https://stellar.expert/explorer/testnet/tx/684c0f0bb0d496ad880facb83a9cbc5550385d43c94bfb4b600e6d9ca002a52f)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
+| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([78267fe1…](https://stellar.expert/explorer/testnet/tx/78267fe1af28d6d92e631f0d7f23eac8297c8b26da7090a93ed1662ac3e3a592)); coins move inside the firing transaction ([a97b970e…](https://stellar.expert/explorer/testnet/tx/a97b970ec906a2bebc41441bbc03a1763a7779897b448243151d7102b5160a16)); `cancel_guard` sets the allowance back to zero ([629b463c…](https://stellar.expert/explorer/testnet/tx/629b463cfd1f4cac87ac639d6021b13d4e2e384c7c60078cad75b6183dd6a118)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
 | One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, `a_lying_minority_can_neither_move_nor_stop_the_price` on 1,500 random cases, and `even_an_absurd_lie_cannot_stop_the_price`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed` and `guards_fire_only_after_the_wait_and_never_below_the_floor` (120 random guards, 3,953 pokes); numbers in the [recorded run](docs/testnet-run.md). |
-| A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest. Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet: 80,000 DUSD leave through a pool of about 100,000 in 13 parts as traders refill it, none under the floor. What the pools hold today: [Market depth](#market-depth). |
+| A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest. On testnet a 3,000 DUSD guard with a 0.1% slippage limit left in 3 parts: [750](https://stellar.expert/explorer/testnet/tx/af74ec88a4fccda86f6084f163243f650f4d33e3f5eb1bcbd8d7918f8dd14a33), [1,125](https://stellar.expert/explorer/testnet/tx/0c936939108e750f4740fdea71f0b5f133a542c91935e1ef36406c068fc1fe43), [1,125](https://stellar.expert/explorer/testnet/tx/6ea6c869a93e68b86ccc88b6bee17c9d3513bc39adb01ffd685641daa9fd3160). Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet: 80,000 DUSD leave through a pool of about 100,000 in 13 parts as traders refill it, none under the floor. What the pools hold today: [Market depth](#market-depth). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
-| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. On the current contract it armed a guard 30 seconds after the price fell and fired it after the 2-minute wait, with no page open ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)); see [The keeper](#the-keeper). |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. On the previous contract it armed a guard 30 seconds after the price fell and fired it after the 2-minute wait, with no page open ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)); see [The keeper](#the-keeper). |
 
 All 45 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs), the random-input tests in
 [`contracts/tripwire/tests/random.rs`](contracts/tripwire/tests/random.rs), the real-Soroswap ones in
@@ -141,7 +141,7 @@ standard SEP-40 interface, exactly as it would read Reflector or RedStone on mai
 
 | Contract | Address |
 | --- | --- |
-| Tripwire | `CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL` |
+| Tripwire | `CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK` |
 | DUSD (demo coin to protect) | `CBGPZ6LY5EUYZ4WBJG2TVEK3BKKSAXCBJJDDQ5IVV7C2F5MDY5DXHQHS` |
 | SAFE (demo exit coin) | `CAL7KW5PGM4XK7K25JA67LEMFN3GYQ6IXB2JQO7532QHCLR3O3OXVRS6` |
 | Demo feeds A, B, C | `CAY2PXJO…T3PD`, `CA76K3QK…6WTE`, `CD3ZGZL6…DLLI` |
@@ -158,20 +158,22 @@ the current one.
 - `CA66RF2LO3BQETVOPJKVYUDYAWMXYY7IX4JFNMVLG2HGF4FZY5UU5XLZ` (Dec 18–19): one feed reporting an absurd price (above $10^20) overflowed the outlier
   check and stopped guards on that market from firing while it stood. Found by the random tests;
   see [docs/threat-model.md](docs/threat-model.md#fixed-since-the-first-contracts).
+- `CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL` (Dec 19–24): it sold the whole
+  guard in one swap or nothing, so a guard bigger than the pool could take would not have got out.
 
-Full list in [`deployments/testnet.json`](deployments/testnet.json). A recorded end-to-end run
-with transaction hashes is in [`docs/testnet-run.md`](docs/testnet-run.md).
+Full list in [`deployments/testnet.json`](deployments/testnet.json). Recorded end-to-end runs
+with transaction hashes are in [`docs/testnet-run.md`](docs/testnet-run.md).
 
 To check that the deployed Tripwire is this code, build it and compare it with what the network
 holds:
 
 ```bash
 stellar contract build --package tripwire
-stellar contract fetch --network testnet --id CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL -o onchain.wasm
+stellar contract fetch --network testnet --id CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK -o onchain.wasm
 shasum -a 256 target/wasm32v1-none/release/tripwire.wasm onchain.wasm
 ```
 
-On Dec 19, 2026 both were `58d567ddbb76c65a404ae32fd46b92ca36a809f507fde5a6c9be4375273c6524`
+On Dec 24, 2026 both were `7dd1cbb590b90ec03343793faecfc1a7bdd5076a9742f083f21ad4053c3404a8`
 (stellar-cli 30.0.1, Rust 1.100.1; another compiler version may give a different hash).
 
 ## The web app
@@ -285,7 +287,7 @@ are public on chain anyway), and anyone can post to your topic. So treat a push 
 look, not as proof: open its transaction before you act on it. The guard itself never depends on
 alerts; it fires whether you read them or not.
 
-On the current contract, with no page open (Dec 19, 2026): guard #4 (1,000 DUSD at 0.970, a
+On the previous contract (`CBDHARQP…AFCL`), with no page open (Dec 19, 2026): guard #4 (1,000 DUSD at 0.970, a
 2-minute wait) was drawn on the site at 20:09 UTC ([86485e2d…](https://stellar.expert/explorer/testnet/tx/86485e2dc1349d583847116c4967848d7d95f90a778b28c2891df78e58b19c15)).
 At 20:36:06 feeds A and B were set to $0.93. The keeper's account for that run (`GB3V…QKG6`,
 funded by Friendbot at 20:36:31) armed the guard on its first pass, at 20:36:36

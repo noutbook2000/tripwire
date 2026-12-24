@@ -26,6 +26,9 @@ setp() { as "$KEEPER" "$1" -- set_price --caller "$K" --asset "{\"Stellar\":\"$2
 ledger() { curl -s "$RPC" -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["sequence"])'; }
 
+# the feeds are shared: whatever happens below, don't leave them crashed
+trap 'for F in $FA $FB $FC; do setp $F $DUSD 100000000000000 || true; done' ERR INT
+
 say "reset feeds to 1.00"
 for F in $FA $FB $FC; do setp $F $DUSD 100000000000000; setp $F $SAFE 100000000000000; done
 
