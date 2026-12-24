@@ -4,15 +4,17 @@ import { Home } from './screens/Home';
 import { Try } from './screens/Try';
 import { Guards } from './screens/Guards';
 import { Check } from './screens/Check';
+import { March } from './screens/March';
 
-type Route = 'home' | 'try' | 'guards' | 'check';
+type Route = 'home' | 'try' | 'guards' | 'check' | 'march';
 const routeOf = (h: string): Route =>
-  h.startsWith('#/try') ? 'try' : h.startsWith('#/guards') ? 'guards' : h.startsWith('#/check') ? 'check' : 'home';
+  h.startsWith('#/try') ? 'try' : h.startsWith('#/guards') ? 'guards' : h.startsWith('#/check') ? 'check' : h.startsWith('#/march-2023') ? 'march' : 'home';
 const TITLES: Record<Route, string> = {
   home: 'Tripwire · depeg guard for Stellar stablecoins',
   try: 'Tripwire · testnet demo',
   guards: 'Tripwire · your guards',
   check: 'Tripwire · check a wallet',
+  march: 'Tripwire · the night USDC broke',
 };
 
 export function App() {
@@ -35,7 +37,7 @@ export function App() {
   return (
     <>
       {route === 'home' && <Nav />}
-      <Boundary key={route}>{route === 'try' ? <Try /> : route === 'guards' ? <Guards /> : route === 'check' ? <Check /> : <Home />}</Boundary>
+      <Boundary key={route}>{route === 'try' ? <Try /> : route === 'guards' ? <Guards /> : route === 'check' ? <Check /> : route === 'march' ? <March /> : <Home />}</Boundary>
     </>
   );
 }

@@ -50,6 +50,7 @@ h1, h2, h3, p { margin: 0; }
 /* the bar on the app pages */
 .app-nav { display: flex; gap: 28px; margin-left: auto; margin-right: 36px; font-size: 15px; }
 .app-nav a { color: var(--ink-2); white-space: nowrap; transition: color .2s; }
+.nav-short { display: none; }
 .app-nav a:hover { color: var(--ink); }
 .app-nav a.on { color: var(--ink); text-decoration: underline; text-decoration-color: var(--wire); text-decoration-thickness: 2px; text-underline-offset: 9px; }
 .app-bar > .app-nav:last-child { margin-right: 0; }
@@ -193,6 +194,7 @@ h1, h2, h3, p { margin: 0; }
 .end-more { display: flex; align-items: center; justify-content: space-between; gap: 32px 48px; margin-top: clamp(36px, 7vh, 80px); }
 .end-more p { margin: 0; max-width: 40ch; font-size: 21px; line-height: 1.4; text-wrap: balance; }
 .end-more p span { display: block; margin-top: 4px; color: var(--ink-2); }
+.end-more p a { display: inline-block; margin-top: 18px; text-decoration: underline; text-underline-offset: 6px; text-decoration-color: var(--wire); }
 .end-foot { position: absolute; left: 0; right: 0; bottom: 0; margin: 0 auto; display: flex; gap: 32px; align-items: center; padding-bottom: 28px; font-size: 15px; }
 .end-foot a { color: var(--ink); }
 .end-foot a:hover { color: var(--wire-hi); }
@@ -450,6 +452,30 @@ label.big-num { cursor: text; }
 .ck-loss { white-space: nowrap; color: var(--ink); }
 .ck-loss em { margin-left: 0; font: inherit; color: var(--wire-hi); white-space: nowrap; }
 
+/* ───── March 2023: a real fall, minute by minute ───── */
+.mr-say { display: grid; }
+.mr-say > div { grid-area: 1 / 1; transition: opacity .5s; }
+.mr-say > .off { opacity: 0; visibility: hidden; transition: none; }
+.mr { --side: 180px; }
+.mr .faders.tight .wire-tag { top: auto; bottom: calc(50% + 12px); }
+.mr-chart { position: absolute; inset: 0 var(--side) 0 0; pointer-events: none; z-index: 1; }
+.mr-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mr-chart path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.mr-feed { stroke: rgba(242, 240, 234, .16); stroke-width: 1; }
+.mr-price { stroke: var(--ink); stroke-width: 2.4; }
+.mr-price.after { stroke: rgba(242, 240, 234, .5); stroke-width: 1.8; }
+.mr-you { stroke: var(--wire-hi); stroke-width: 3.2; }
+.mr-tag { position: absolute; white-space: nowrap; font: italic 400 clamp(20px, 1.8vw, 28px)/1 var(--serif); }
+.mr-tag.you { left: calc(100% + 14px); transform: translateY(-50%); color: var(--wire-hi); }
+.mr-tag.low { transform: translate(16px, calc(-100% - 10px)); color: var(--ink); }
+.mr-day { position: absolute; bottom: -14px; transform: translateY(100%); font: 500 14px/1 var(--sans); color: var(--ink-2); white-space: nowrap; }
+@container inst (max-width: 719.98px) {
+  .mr-date { display: none; }
+}
+.mr-how { padding-top: clamp(32px, 7vh, 88px); padding-bottom: 110px; }
+.mr-how p { margin: 0; max-width: 34em; font: 400 clamp(22px, 2vw, 30px)/1.4 var(--serif); color: var(--ink-2); }
+.mr-how a { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--wire); }
+
 @media (max-width: 860px) {
   .nav .wrap, .lab-bar { height: 64px; }
   .hero { padding-top: 64px; }
@@ -530,6 +556,8 @@ label.big-num { cursor: text; }
   .gd .word { font-size: clamp(40px, 11vw, 56px); }
   .acts .btn { width: 100%; min-width: 0; height: 60px; }
   .nav-long, .ck .purse { display: none; }
+  .nav-short { display: inline; }
+  .ck .lab { height: auto; min-height: 100svh; }
   .ck .lab-state { display: flex; padding: 6px var(--pad) 0; }
   .ck .lab-state > * { order: 0; padding-left: 0; padding-right: 0; }
   .ck .inst { flex: none; height: 40svh; min-height: 260px; order: 4; }
@@ -542,6 +570,16 @@ label.big-num { cursor: text; }
   .ck-kept span { font-size: 18px; }
   .ck-rows li { grid-template-columns: 4.4em minmax(0, 1fr); }
   .ck-loss { grid-column: 2; white-space: normal; }
+  .mr { --side: 88px; }
+  .mr .lab-state { display: contents; }
+  .mr .lab-state > * { padding-left: var(--pad); padding-right: var(--pad); }
+  .mr .lab-state .say { padding: 0; margin-top: 12px; }
+  .mr .lab-state .acts { order: 5; margin-top: 36px; padding: 0 var(--pad) 22px; }
+  .mr .lab-state .gd-h1 { max-width: none; padding-top: 6px; }
+  .mr .inst { height: 46svh; padding-top: 26px; }
+  .mr .wire-hint { display: none; }
+  .mr-tag { font-size: 18px; }
+  .mr-tag.you { width: calc(var(--side) - 12px); left: calc(100% + 10px); white-space: normal; line-height: 1.05; }
 }
 
 /* the narrowest phones: the bar holds the logo, two links and the wallet */

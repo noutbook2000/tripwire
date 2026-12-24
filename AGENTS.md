@@ -7,10 +7,11 @@ README explains the product; this file says how the code fits together and how t
 
 | What | Where | Command |
 | --- | --- | --- |
-| contract tests (45) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
+| contract tests (46) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
 | contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
 | web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
 | web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
+| the March 2023 page against the contract | `web/` | `npm test` (Node 22.18+, which reads TypeScript) |
 | keeper, one pass | `keeper/` | `npm ci && node keeper.mjs` |
 | end-to-end on testnet | repo root | `scripts/e2e-testnet.sh`, then `scripts/e2e-parts-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
 
@@ -24,12 +25,14 @@ contracts/tripwire/src/lib.rs    the guard contract: markets, guards, health, po
 contracts/tripwire/src/test.rs   its tests
 contracts/tripwire/tests/random.rs  random-input tests: the price rule against a plain model, liars, guards over many steps
 contracts/tripwire/tests/soroswap.rs  guards on the real Soroswap contracts, from soroswap-testnet.txt (a copy of testnet entries)
-contracts/tripwire/tests/common/router.rs  the mock router of the first two, with Soroswap's auth flow
+contracts/tripwire/tests/march.rs  guards through March 10-13, 2023, on real USDC prices; writes and checks usdc-march-2023-guards.txt
+contracts/tripwire/tests/common/router.rs  the mock router of the unit, random and March tests, with Soroswap's auth flow
 contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for the demo
 contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
 deployments/testnet.json         every testnet address; the web app and the keeper import it
 scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh,
-                                 soroswap-copy.mjs (makes soroswap-testnet.txt again; read-only)
+                                 soroswap-copy.mjs (makes soroswap-testnet.txt again; read-only),
+                                 usdc-march-2023.mjs (makes the March 2023 prices again from public trade history)
 keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
 keeper/demo-feeds.mjs            renews demo prices nobody has set for two days (--tend-demo-feeds)
@@ -43,7 +46,10 @@ web/src/lib/wallet.ts            Freighter, the kit wallets (xBull, Albedo, Hana
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
 web/src/lib/depth.ts             what one swap could sell on mainnet now, from the reserves of the deepest pools
-web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
+web/src/lib/march.ts             the price rule and `poke` again, for the March 2023 page
+web/src/data/                    USDC's trades of March 10-13, 2023, and what the contract does with them
+web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check),
+                                 March (the night USDC broke, #/march-2023)
 web/src/components/Wire.tsx      the red string drawn across the pages
 web/src/components/Chrome.tsx    app bar, toast, Choice (a word that opens a short list), Menu (the wallet list)
 docs/threat-model.md             threats, what stops each, what is left over, known limits, fixes
@@ -93,8 +99,9 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 - **Alerts are a courtesy, not a source of truth.** ntfy.sh topics are public and anyone can post
   to one, so every alert links its transaction and nothing reads alerts back. ntfy.sh refuses
   posts that carry a browser `Origin` (HTTP 403), so only the keeper posts; the page only links.
-- **The price rule has two descriptions.** `health_of` in `lib.rs` and `model()` in
-  `tests/random.rs` must agree; a change to one needs the same change to the other, and to
+- **The price rule has three descriptions.** `health_of` in `lib.rs`, `model()` in
+  `tests/random.rs` and `lib/march.ts` on the site must agree; a change to one needs the same change
+  to the others (then write the March answers again, see `tests/march.rs`), and to
   `docs/threat-model.md` if it moves a limit.
 - **Testnet can get dear.** When testnet's state outgrows its target, rent climbs thousands of
   times (on Dec 22, 2026 a guard cost hundreds of XLM; two days later, 0.12 again). A transaction's own fee field ends at

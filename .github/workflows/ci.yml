@@ -57,3 +57,5 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: typecheck and build
         run: npm run build
+      - name: the March 2023 page against the contract's answers
+        run: npm test

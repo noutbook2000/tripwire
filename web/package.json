@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
+    "test": "node --test test/march.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

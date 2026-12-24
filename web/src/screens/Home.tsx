@@ -438,6 +438,7 @@ function End() {
       <div className="end-more wrap">
         <p>
           Crash a test dollar yourself and watch Tripwire get you out. <span>Free, on Stellar testnet. No wallet needed.</span>
+          <a href="#/march-2023">Watch the night USDC really broke</a>
         </p>
         <div className="home-acts">
           <a className="btn" href="#/try">

@@ -251,7 +251,9 @@ export function Check() {
               )}
             </p>
             {rows && fires && <Depth all={sum('value')} sells={sum('sells')} soroswap={sum('soroswap')} />}
-            <p className="say ck-note">{LOWS[fall.toFixed(2)] ?? ''} A sudden gap would swap lower.</p>
+            <p className="say ck-note">
+              {LOWS[fall.toFixed(2)] ?? ''} A sudden gap would swap lower. {fall === 0.87 && <a href="#/march-2023">Watch that night</a>}
+            </p>
           </>
         )}
         <div className="acts">

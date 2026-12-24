@@ -19,6 +19,9 @@ export function Nav() {
           Tripwire
         </a>
         <nav className="nav-links">
+          <a className="nav-long" href="#/march-2023">
+            March 2023
+          </a>
           <a href="#/check">
             Check<span className="nav-long"> a wallet</span>
           </a>
@@ -33,7 +36,7 @@ export function Nav() {
 }
 
 /** The bar on the app pages: home, the two places you can go, and what the page adds on the right. */
-export function AppBar({ here, children }: { here: 'try' | 'guards' | 'check'; children?: ReactNode }) {
+export function AppBar({ here, children }: { here: 'try' | 'guards' | 'check' | 'march'; children?: ReactNode }) {
   return (
     <header className="lab-bar app-bar wrap">
       <a className="brand" href="#/">
@@ -49,6 +52,10 @@ export function AppBar({ here, children }: { here: 'try' | 'guards' | 'check'; c
         </a>
         <a href="#/check" className={here === 'check' ? 'on' : undefined} aria-current={here === 'check' ? 'page' : undefined}>
           Check<span className="nav-long"> a wallet</span>
+        </a>
+        <a href="#/march-2023" className={here === 'march' ? 'on' : undefined} aria-current={here === 'march' ? 'page' : undefined}>
+          <span className="nav-long">March 2023</span>
+          <span className="nav-short">Replay</span>
         </a>
       </nav>
       {children}
