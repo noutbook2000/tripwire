@@ -17,8 +17,8 @@
   source, which the median ignores. *Play again at …* swaps the SAFE back to DUSD on Soroswap and
   starts over. You can also drag any source yourself.
 - **Your guards** (`#/guards`): the app itself, with your own wallet. *Connect a wallet* lists
-  the wallets that can sign on testnet: the extensions [Varial](https://varialwallet.com) (the
-  list still shows its old name, Freighter), [Hana](https://hanawallet.io) and
+  the wallets that can sign on testnet: the extensions [Varial](https://varialwallet.com)
+  (formerly Freighter), [Hana](https://hanawallet.io) and
   [Rabet](https://rabet.io) (switched to Testnet), and [xBull](https://wallet.xbull.app) and
   [Albedo](https://albedo.link), which open in a window of their own (allow pop-ups). The list
   says which ones are in this browser. Each wallet signs every transaction itself; the page never

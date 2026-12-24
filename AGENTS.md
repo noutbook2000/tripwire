@@ -47,7 +47,7 @@ keeper/pay.mjs                   pays for a send that costs more than one transa
 web/src/lib/soroban.ts           simulate, prepare, sign, send, poll
 web/src/lib/pay.ts               the same for the site: a fee bump paid by a throwaway Friendbot account
 web/src/lib/tripwire.ts          every contract call the site makes, events, error messages
-web/src/lib/wallet.ts            Freighter, the kit wallets (xBull, Albedo, Hana, Rabet) and the browser test wallet, behind one Signer
+web/src/lib/wallet.ts            Varial, the kit wallets (xBull, Albedo, Hana, Rabet) and the browser test wallet, behind one Signer
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
 web/src/lib/depth.ts             what one swap could sell on mainnet now, from the reserves of the deepest pools

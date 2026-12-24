@@ -91,7 +91,7 @@ export function feedPrices(token: string): Promise<FeedPrice[]> {
   );
 }
 
-/** Whether the account exists on testnet (a new Freighter account has to be funded first). Null when unsure. */
+/** Whether the account exists on testnet (a new Varial account has to be funded first). Null when unsure. */
 export async function accountExists(address: string): Promise<boolean | null> {
   try {
     await testnet.server.getAccount(address);

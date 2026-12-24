@@ -1,4 +1,4 @@
-// Ways to sign on testnet: a wallet the visitor already has (Freighter through its own API; xBull,
+// Ways to sign on testnet: a wallet the visitor already has (Varial through its own API; xBull,
 // Albedo, Hana and Rabet through Stellar Wallets Kit modules), or a throwaway test wallet kept in
 // this browser (nothing to install, funded by Friendbot, signs without prompts so the demo page can
 // run the keeper itself).
@@ -23,7 +23,8 @@ export type WalletOption = {
  * sign for, so it would sign a testnet transaction for mainnet.
  */
 export const WALLETS: WalletOption[] = [
-  { id: 'freighter', name: 'Freighter', url: 'https://www.freighter.app', web: false },
+  // called Freighter until 2026; the id stays, because browsers that connected before remember it
+  { id: 'freighter', name: 'Varial', url: 'https://varialwallet.com', web: false },
   { id: 'xbull', name: 'xBull', url: 'https://xbull.app', web: true },
   { id: 'albedo', name: 'Albedo', url: 'https://albedo.link', web: true },
   { id: 'hana', name: 'Hana', url: 'https://hanawallet.io', web: false },
@@ -91,12 +92,12 @@ export async function pickTestWallet(): Promise<Wallet> {
   return w;
 }
 
-// ───────────── Freighter ─────────────
+// ───────────── Varial, called Freighter in its API ─────────────
 
 function freighterWallet(address: string): Wallet {
   return {
     kind: 'freighter',
-    name: 'Freighter',
+    name: 'Varial',
     address,
     sign: async (txXdr, passphrase) => {
       const r = await signTransaction(txXdr, { networkPassphrase: passphrase, address });
@@ -109,7 +110,7 @@ function freighterWallet(address: string): Wallet {
 async function onTestnet() {
   const net = await soon(getNetworkDetails(), null);
   if (!net || net.networkPassphrase !== TESTNET.passphrase) {
-    throw new Error('Freighter is on another network. Switch it to Testnet, then connect again.');
+    throw new Error('Varial is on another network. Switch it to Testnet, then connect again.');
   }
 }
 
@@ -117,12 +118,12 @@ async function connectFreighter(): Promise<Wallet> {
   const c = await soon(isConnected(), { isConnected: false });
   if (!c.isConnected) throw new WalletMissing(option('freighter'));
   const acc = await requestAccess();
-  if (acc.error || !acc.address) throw new Error(acc.error ? String(acc.error.message ?? acc.error) : 'Freighter did not share an address.');
+  if (acc.error || !acc.address) throw new Error(acc.error ? String(acc.error.message ?? acc.error) : 'Varial did not share an address.');
   await onTestnet();
   return freighterWallet(acc.address);
 }
 
-/** Freighter can tell, without a prompt, whether this site may still read the address. */
+/** Varial can tell, without a prompt, whether this site may still read the address. */
 async function resumeFreighter(): Promise<Wallet | null> {
   try {
     if (!(await soon(isConnected(), { isConnected: false })).isConnected) return null;
