@@ -1,7 +1,7 @@
 // Push alerts for guard owners, through ntfy (https://ntfy.sh): a free push service with apps for
 // Android and iOS and a web app, no sign-up. Each owner address has its own topic, tw-<address>,
 // and the site links to it. The keeper reads Tripwire's events and posts one message for each:
-// drawn, armed, stood down, fired, cancelled.
+// drawn, armed, stood down, sold a part, fired, cancelled.
 //
 // Topics on ntfy.sh are public. Anyone who knows an address can read its alerts (the same events
 // are public on chain anyway), and anyone can post to it. So every alert links to its
@@ -49,8 +49,11 @@ export async function message(kind, g, data) {
       return { title: `Guard #${g.id} armed: ${w} at ${price(data.price)}`, text: `${w} is under your line at ${line}. If it stays under for ${wait(g.confirm_secs)}, Tripwire swaps it into ${x}.`, priority: 5 };
     case 'guard_disarmed':
       return { title: `Guard #${g.id} stood down`, text: `${w} is back at ${price(data.price)}, above your line at ${line}. Still watching.`, priority: 3 };
-    case 'guard_fired':
-      return { title: `Guard #${g.id} fired`, text: `${await amount(g.watch, data.amount_in)} ${w} swapped for ${await amount(g.exit, data.amount_out)} ${x} at ${price(data.price)}, sent to your wallet.`, priority: 5 };
+    case 'guard_fired': {
+      const swap = `${await amount(g.watch, data.amount_in)} ${w} swapped for ${await amount(g.exit, data.amount_out)} ${x} at ${price(data.price)}, sent to your wallet.`;
+      if (!data.left) return { title: `Guard #${g.id} fired`, text: swap, priority: 5 };
+      return { title: `Guard #${g.id} sold a part`, text: `${swap} The pool can't take the other ${await amount(g.watch, data.left)} ${w} at a fair price yet: they go as it refills, or stay yours if ${w} comes back over your line.`, priority: 5 };
+    }
     case 'guard_cancelled':
       return { title: `Guard #${g.id} cancelled`, text: `Tripwire can no longer move your ${w}: the allowance is back to zero.`, priority: 3 };
     default:

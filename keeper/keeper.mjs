@@ -4,7 +4,8 @@
 // Walks every live guard on Stellar testnet and pokes the ones that need it. `poke` is open to
 // anyone: it arms a guard when the oracle median falls below the guard's line, stands it down
 // when the price comes back, and fires the swap once the price has stayed below for the
-// guard's confirmation window. The contract pays the keeper a small tip out of each swap.
+// guard's confirmation window. When the pool is too shallow for all of it, the contract sells the
+// part that fits and the next passes sell the rest. It pays the keeper a small tip out of each swap.
 //
 //   node keeper.mjs                     one pass over all guards
 //   node keeper.mjs --for 3300          keep watching for 55 minutes, one pass every 20 seconds
@@ -51,6 +52,9 @@ async function liveGuards() {
   return live;
 }
 
+/** The poke results that change a guard, and how the log calls them. */
+const DONE = { Armed: 'armed', Disarmed: 'disarmed', Fired: 'fired', FiredPart: 'sold a part' };
+
 const feedKey = (feed) => JSON.stringify(feed, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
 
 async function pass() {
@@ -73,13 +77,14 @@ async function pass() {
       once(`#${g.id} cannot fire yet: ${short(e)}`);
       continue;
     }
-    if (verdict !== 'Armed' && verdict !== 'Disarmed' && verdict !== 'Fired') continue; // Waiting, Healthy, Unsure
+    const did = DONE[verdict];
+    if (!did) continue; // Waiting, Healthy, Unsure
     try {
       const hash = await send(TRIPWIRE, 'poke', [sv.u64(g.id), sv.addr(keeper.publicKey())]);
-      log(`#${g.id} ${verdict.toLowerCase()}  ${EXPLORER}/tx/${hash}`);
+      log(`#${g.id} ${did}  ${EXPLORER}/tx/${hash}`);
       sent++;
     } catch (e) {
-      log(`#${g.id} ${verdict.toLowerCase()} failed: ${short(e)}`);
+      log(`#${g.id} ${did} failed: ${short(e)}`);
     }
   }
   return { live: guards.length, sent };
@@ -90,7 +95,7 @@ async function pass() {
 const REASONS = {
   13: 'the owner has nothing left to move (no balance or allowance)',
   14: 'the exit coin is not healthy either, so it will not flee into it',
-  15: 'the pool would pay less than the oracle price allows',
+  15: 'the pool would pay less than the oracle price allows, even for a small part',
 };
 
 const short = (e) => shortError(e, REASONS);

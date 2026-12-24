@@ -298,9 +298,10 @@ export function PriceTrace({ trace, now, median, line }: { trace: Trace; now: nu
         {d.line && <path className="tr-line" d={d.line} />}
         {d.armed && <path className="tr-armed" d={d.armed} />}
       </svg>
-      {marks.map((m) => (
+      {marks.map((m, i) => (
         <span key={m.t} className="tr-fire" style={{ left: `${X(m.t)}%`, top: `${Y(m.p)}%` }}>
-          <em>swapped to SAFE</em>
+          {/* a guard that sells in parts leaves several marks close together: name the last one only */}
+          {(!marks[i + 1] || X(marks[i + 1].t) - X(m.t) > 40) && <em>swapped to SAFE</em>}
         </span>
       ))}
       {median !== null && <i className={`tr-pen${median < line ? ' below' : ''}`} style={{ top: `${Y(median)}%` }} />}

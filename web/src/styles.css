@@ -295,6 +295,8 @@ a.purse:hover { color: var(--ink); }
 .f-price .f-tag { position: absolute; right: 0; bottom: 12px; color: var(--ink); }
 /* under your line the price tag hangs below its own line, clear of your line's tag */
 .f-price.below .f-tag { bottom: auto; top: 12px; }
+/* and where nothing else needs the room above, your line's tag goes up: on a phone two cents are only 32px */
+.gd .f-price.below ~ .f-wire .wire-tag { top: auto; bottom: calc(50% + 12px); }
 .f-tag { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; font: 500 20px/1 var(--sans); font-variant-numeric: tabular-nums; }
 .f-tag em, .f-wire .wire-tag.f-tag em { margin: 0; font: 400 14px/1 var(--sans); color: var(--ink-2); font-style: normal; }
 .f-wire.can { z-index: 4; touch-action: none; }
@@ -437,6 +439,7 @@ label.big-num { cursor: text; }
 .ck .gd-sentence b { font-weight: 400; color: var(--ink); }
 .ck .gd-sentence b.gd-red { color: var(--wire); }
 .ck .gd-sentence { color: var(--ink-2); }
+.ck-tie { white-space: nowrap; }
 .ck-note { margin-top: 18px; font-size: 16px; max-width: 34ch; }
 .ck-kept { position: absolute; left: 0; right: 0; background: linear-gradient(rgba(255, 59, 31, .1), rgba(255, 59, 31, .02)); pointer-events: none; transition: top .5s var(--ease), height .5s var(--ease); }
 .ck-kept span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font: italic 400 clamp(20px, 1.8vw, 28px)/1.1 var(--serif); color: var(--wire-hi); white-space: nowrap; }

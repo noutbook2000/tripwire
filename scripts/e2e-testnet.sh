@@ -57,7 +57,7 @@ as "$KEEPER" $TW -- poke --id "$ID" --keeper "$K"
 say "wait ${CONFIRM}s"
 sleep $((CONFIRM + 6))
 setp $FA $DUSD 93000000000000; setp $FB $DUSD 93000000000000
-as "$HOLDER" $TW --send=no -- preview --id "$ID" | python3 -c 'import json,sys; p=json.load(sys.stdin); print({k:p[k] for k in ("amount_in","fair_out","min_out","quote_out","fires_in")})'
+as "$HOLDER" $TW --send=no -- preview --id "$ID" | python3 -c 'import json,sys; p=json.load(sys.stdin); print({k:p[k] for k in ("amount_in","fair_out","min_out","quote_out","part_in","part_out","fires_in")})'
 
 say "fire"
 as "$KEEPER" $TW -- poke --id "$ID" --keeper "$K"

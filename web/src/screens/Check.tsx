@@ -1,9 +1,11 @@
 // Check a wallet (#/check): paste any Stellar address and see what a depeg would cost it, and what a
 // guard would keep. Read-only and on mainnet: balances come from Horizon, prices from the same
-// oracles and rule as the home page. Nothing is signed and no wallet is connected.
+// oracles and rule as the home page, and what a guard could sell from the pools themselves (see
+// lib/depth.ts). Nothing is signed and no wallet is connected.
 import { useEffect, useRef, useState } from 'react';
 import { AppBar, Choice } from '../components/Chrome';
 import { fy, LineWire, Peg, Scale } from '../components/Room';
+import { depthOf, loadPools, type Pool } from '../lib/depth';
 import { amount, short } from '../lib/format';
 import { accountOf, holdingsOf, loadBoard, type Board, type Holding, type PegStatus } from '../lib/mainnet';
 
@@ -21,10 +23,28 @@ const EXPERT = 'https://stellar.expert/explorer/public/account';
 
 const WORD: Record<PegStatus, string> = { peg: 'on peg', drift: 'drifting', depeg: 'off peg', unknown: 'no clear price' };
 
-type Row = { h: Holding; price: number | null; status: PegStatus; cur: '$' | '€'; value: number; alone: number; guarded: number };
+type Row = {
+  h: Holding;
+  price: number | null;
+  status: PegStatus;
+  cur: '$' | '€';
+  value: number;
+  /** Worth of what the pools would take now: on any exchange, and on the one Tripwire uses. */
+  sells: number;
+  soroswap: number;
+  alone: number;
+  guarded: number;
+};
 
-/** What each coin is worth now, and what it would lose at `fall` left alone and guarded at `line`. */
-function figure(held: Holding[], board: Board, fall: number, line: number): Row[] {
+/**
+ * What each coin is worth now, and what it would lose at `fall` left alone and guarded at `line`.
+ * Only what the pools would take now counts as guarded; the rest is counted as falling all the way.
+ */
+function figure(held: Holding[], board: Board, pools: Pool[], fall: number, line: number): Row[] {
+  const dollars = (sym: string) => {
+    const r = board.coins.find((c) => c.coin.sym === sym);
+    return (r?.price ?? 1) * (r?.coin.peg === 'EUR' ? (board.eurUsd ?? NaN) : 1);
+  };
   return held.map((h) => {
     const r = board.coins.find((c) => c.coin.sym === h.coin.sym);
     const price = r?.price ?? null;
@@ -36,19 +56,46 @@ function figure(held: Holding[], board: Board, fall: number, line: number): Row[
     // a guard swaps when the price passes under the line: at the line, or now if it is already under
     const fires = fall < line;
     const exit = Math.min(line, p) * (1 - SLIP);
+    const share = (venue?: 'Soroswap') => Math.min(1, depthOf(pools, h.coin.sym, dollars, SLIP, venue) / h.balance);
+    const out = share();
+    const lost = Math.max(0, p - fall);
     return {
       h,
       price,
       status: r?.status ?? 'unknown',
       cur,
       value: k * p,
-      alone: k * Math.max(0, p - fall),
-      guarded: fires ? k * Math.max(0, p - exit) : k * Math.max(0, p - fall),
+      sells: k * p * out,
+      soroswap: k * p * share('Soroswap'),
+      alone: k * lost,
+      guarded: fires ? k * (out * Math.max(0, p - exit) + (1 - out) * lost) : k * lost,
     };
   });
 }
 
 const money = (v: number, cur: string) => `${cur}${amount(v, v >= 100 ? 0 : 2)}`;
+
+/** How much of the wallet could leave right now. */
+function Depth({ all, sells, soroswap }: { all: number; sells: number; soroswap: number }) {
+  const whole = sells > all * 0.995;
+  return (
+    <p className="say ck-note">
+      {whole ? (
+        <>Stellar’s deepest pools would take all of it now, within {SLIP * 100}%.</>
+      ) : (
+        <>
+          Stellar’s deepest pools would take <b>{money(sells, '$')}</b> of it now, within {SLIP * 100}%. The rest would leave in parts as they refill, and
+          isn’t counted as guarded.
+        </>
+      )}{' '}
+      {soroswap < sells * 0.995 && (
+        <>
+          Tripwire swaps through Soroswap today, which would take {money(soroswap, '$')}. The depth is on Aquarius: that comes before mainnet.
+        </>
+      )}
+    </p>
+  );
+}
 
 export function Check() {
   const start = decodeURIComponent(location.hash.replace(/^#\/check\/?/, ''));
@@ -58,13 +105,17 @@ export function Check() {
   const [busy, setBusy] = useState(false);
   const [say, setSay] = useState<string | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
+  const [pools, setPools] = useState<Pool[] | null>(null);
   const [fall, setFall] = useState(0.87);
   const [line, setLine] = useState(0.97);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
-    const read = () => loadBoard().then((b) => live && setBoard(b), () => {});
+    const read = () => {
+      loadBoard().then((b) => live && setBoard(b), () => {});
+      loadPools().then((p) => live && setPools(p), () => {});
+    };
     read();
     const t = setInterval(read, 60_000);
     return () => {
@@ -111,9 +162,9 @@ export function Check() {
     history.replaceState(null, '', '#/check');
   };
 
-  const rows = held && board ? figure(held, board, fall, line) : null;
+  const rows = held && board && pools ? figure(held, board, pools, fall, line) : null;
   const usd = rows?.filter((r) => r.cur === '$') ?? [];
-  const sum = (k: 'value' | 'alone' | 'guarded') => usd.reduce((s, r) => s + r[k], 0);
+  const sum = (k: 'value' | 'sells' | 'soroswap' | 'alone' | 'guarded') => usd.reduce((s, r) => s + r[k], 0);
   const kept = rows ? sum('alone') - sum('guarded') : null;
   const fires = fall < line;
 
@@ -184,7 +235,10 @@ export function Check() {
             <p className="gd-sentence">
               {rows ? `in ${held.length === 1 ? held[0].coin.sym : `${held.length} stablecoins`}. ` : 'Reading live prices… '}
               If {held.length === 1 ? 'it' : 'they'} fell to{' '}
-              <Choice value={fall} options={FALLS} show={(v) => v.toFixed(3)} onPick={setFall} label="Fall to" />, you would lose{' '}
+              <span className="ck-tie">
+                <Choice value={fall} options={FALLS} show={(v) => v.toFixed(3)} onPick={setFall} label="Fall to" />,
+              </span>{' '}
+              you would lose{' '}
               <b>{rows ? money(sum('alone'), '$') : '…'}</b>.{' '}
               {fires ? (
                 <>
@@ -196,10 +250,8 @@ export function Check() {
                 </>
               )}
             </p>
-            <p className="say ck-note">
-              {LOWS[fall.toFixed(2)] ?? ''} A guard swaps on the way down, near your line, with up to {SLIP * 100}% slippage; a sudden gap
-              would swap lower.
-            </p>
+            {rows && fires && <Depth all={sum('value')} sells={sum('sells')} soroswap={sum('soroswap')} />}
+            <p className="say ck-note">{LOWS[fall.toFixed(2)] ?? ''} A sudden gap would swap lower.</p>
           </>
         )}
         <div className="acts">
@@ -219,7 +271,7 @@ export function Check() {
   const band = fires
     ? kept !== null && account && held?.length
       ? `a guard keeps ${money(Math.max(0, kept), '$')}`
-      : `a guard keeps ${((line * (1 - SLIP) - fall) * 100).toFixed(1)}¢ of every dollar`
+      : `a guard keeps ${((line * (1 - SLIP) - fall) * 100).toFixed(1)}¢ of every dollar it sells`
     : null;
 
   return (
@@ -263,7 +315,7 @@ export function Check() {
                 <span>
                   <b>{amount(r.h.balance, 2)}</b> at {r.price === null ? '—' : `${r.h.coin.peg === 'EUR' ? '€' : '$'}${r.price.toFixed(3)}`},{' '}
                   {WORD[r.status]}
-                  {r.cur === '€' && ' (in euros: no EUR/USD rate right now)'}
+                  {r.cur === '€' ? ' (in euros: no EUR/USD rate right now)' : `, ${money(r.sells, '$')} could leave now`}
                 </span>
                 <span className="ck-loss">
                   {money(r.alone, r.cur)} left alone

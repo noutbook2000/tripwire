@@ -15,11 +15,12 @@ export const TW = TESTNET.tripwire;
 type Tag<T extends string> = [T];
 export type ReadingStatus = 'Used' | 'Stale' | 'Missing' | 'Outlier';
 export type GuardState = 'Watching' | 'Armed' | 'Fired' | 'Cancelled';
-export type PokeResult = 'Healthy' | 'Unsure' | 'Armed' | 'Waiting' | 'Disarmed' | 'Fired';
+export type PokeResult = 'Healthy' | 'Unsure' | 'Armed' | 'Waiting' | 'Disarmed' | 'Fired' | 'FiredPart';
 
 export type Reading = { oracle: string; price: bigint; timestamp: bigint; status: Tag<ReadingStatus> };
 export type Health = { price: bigint; used: number; quorum: number; ok: boolean; readings: Reading[]; at: bigint };
-export type FireRecord = { at: bigint; price: bigint; amount_in: bigint; amount_out: bigint; tip: bigint; keeper: string };
+/** What a guard has sold: totals over its swaps, and the time, price and keeper of the last one. */
+export type FireRecord = { at: bigint; price: bigint; amount_in: bigint; amount_out: bigint; tip: bigint; keeper: string; parts: number };
 export type Guard = {
   id: bigint;
   owner: string;
@@ -44,11 +45,15 @@ export type Preview = {
   fair_out: bigint;
   min_out: bigint;
   quote_out: bigint;
+  /** What one firing poke would swap now: all of it, a part, or 0 when the pool pays too little. */
+  part_in: bigint;
+  part_out: bigint;
   fires_in: bigint;
 };
 
 export const tag = <T extends string>(v: unknown): T => (Array.isArray(v) ? v[0] : v) as T;
-export const fired = (g: Guard): FireRecord | null => (g.outcome[0] === 'Fired' ? g.outcome[1] : null);
+/** What a guard has sold so far, if anything. It can still be live, with a part left to sell. */
+export const sold = (g: Guard): FireRecord | null => (g.outcome[0] === 'Fired' ? g.outcome[1] : null);
 
 // ───────────── reads ─────────────
 
@@ -243,7 +248,7 @@ const TRIPWIRE_ERRORS: Record<number, string> = {
   12: 'Too many guards on this address.',
   13: 'Nothing to move: the wallet holds none of the guarded coin.',
   14: 'The exit coin itself is below the trigger or has no fresh prices, so Tripwire will not swap into it.',
-  15: 'The pool returned less than the slippage limit allows.',
+  15: 'The pool pays less than the slippage limit allows, even for a small part. The guard stays armed and tries again.',
 };
 
 export function explain(e: unknown, context: 'tripwire' | 'faucet' | 'feed' = 'tripwire'): string {

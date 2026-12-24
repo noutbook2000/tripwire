@@ -9,7 +9,6 @@ import {
   DUSD,
   explain,
   faucet,
-  fired,
   guardsOf,
   health,
   latestLedger,
@@ -18,6 +17,7 @@ import {
   recentEvents,
   SAFE,
   setFeed,
+  sold,
   tag,
   type Guard,
   type GuardState,
@@ -49,6 +49,7 @@ const POKED: Record<string, string> = {
   Waiting: 'Still under your line; the wait isn’t over yet.',
   Disarmed: 'DUSD is back above your line: stood down.',
   Fired: 'Fired: swapped into SAFE.',
+  FiredPart: 'Sold a part: the pool can’t take more at a fair price yet.',
 };
 
 const isOpen = (g: Guard) => ['Watching', 'Armed'].includes(tag<GuardState>(g.state));
@@ -144,20 +145,21 @@ export function Guards() {
   const armed = guard !== null && tag<GuardState>(guard.state) === 'Armed';
   const trace = useTrace(dusd, armed ? 'armed' : 'watching', fires);
 
-  // the room flashes when the guard we are looking at fires
-  const watching = useRef<bigint | null>(null);
+  // the room flashes when the guard we are looking at swaps, all at once or a part
+  const watching = useRef<{ id: bigint; parts: number } | null>(null);
   useEffect(() => {
     if (guards === null) return;
     const was = watching.current;
-    const f = was !== null ? guards.find((g) => g.id === was) : undefined;
-    const out = f && fired(f);
-    if (out) {
+    const g = was ? guards.find((x) => x.id === was.id) : undefined;
+    const out = g && sold(g);
+    if (g && out && out.parts > was!.parts) {
       setFires((n) => n + 1);
-      const msg = `Guard #${f!.id} fired: ${amount(out.amount_in)} DUSD swapped for ${amount(out.amount_out)} SAFE.`;
+      const did = isOpen(g) ? 'has sold a part' : 'fired';
+      const msg = `Guard #${g.id} ${did}: ${amount(out.amount_in)} DUSD swapped for ${amount(out.amount_out)} SAFE.`;
       // keep the link when it was this page's own poke that fired it
       setToast((t) => ({ msg, kind: 'ok', tx: t?.kind === 'ok' ? t.tx : undefined }));
     }
-    watching.current = guard?.id ?? null;
+    watching.current = guard && { id: guard.id, parts: sold(guard)?.parts ?? 0 };
   }, [guards, guard]);
 
   // ───────── doing things ─────────
@@ -289,13 +291,25 @@ export function Guards() {
     const p = pv[String(guard.id)] ?? null;
     const below = median !== null && median < line;
     const left = armed ? Math.max(0, Number(guard.armed_at) + Number(guard.confirm_secs) - now) : 0;
-    const pays = p && p.quote_out > 0n ? p.quote_out - (p.quote_out * BigInt(guard.tip_bps)) / 10_000n : null;
     const days = ledger ? Math.floor(((guard.expiration_ledger - ledger) * LEDGER_SECS) / 86_400) : null;
     const amt = amount(p?.amount_in ?? guard.cap, 0);
-    const paysNow = pays !== null && (
+    const done = sold(guard); // a part is out already, the rest still waits
+    // what one swap would do now, after the tip
+    const pays = p ? amount(p.part_out - (p.part_out * BigInt(guard.tip_bps)) / 10_000n) : '';
+    const paysNow = p && p.watch.ok && p.exit.ok && p.amount_in > 0n && (
       <>
         {' '}
-        Right now {amt} DUSD would get you <b>{amount(pays)} SAFE</b>.
+        {p.part_in === 0n ? (
+          'Right now the pool pays less than your limit, so it would wait.'
+        ) : p.part_in < p.amount_in ? (
+          <>
+            Right now the pool would take {amount(p.part_in, 0)} DUSD for <b>{pays} SAFE</b>, and the rest in parts as it refills.
+          </>
+        ) : (
+          <>
+            Right now {amt} DUSD would get you <b>{pays} SAFE</b>.
+          </>
+        )}
       </>
     );
 
@@ -316,6 +330,17 @@ export function Guards() {
     } else if (armed && left > 0) {
       [word, tone] = ['Armed', 'amber'];
       say = <>Under your line. It swaps in {duration(left)} if it stays there.{paysNow}</>;
+    } else if (armed && done) {
+      [word, tone, canPoke] = ['Swapping', 'red', true];
+      say = (
+        <>
+          {amount(done.amount_in, 0)} DUSD became <b>{amount(done.amount_out)} SAFE</b>.{' '}
+          {p && p.part_in > 0n
+            ? `The pool can take ${amount(p.part_in, 0)} of the other ${amt} now, for ${pays} SAFE.`
+            : `The other ${amt} wait until the pool pays a fair price again.`}{' '}
+          If DUSD comes back over your line, the rest stays yours.
+        </>
+      );
     } else if (armed) {
       [word, tone, canPoke] = ['Swapping', 'red', true];
       say = <>The wait is over. The keeper swaps on its next check, or run it yourself.{paysNow}</>;
@@ -622,8 +647,9 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
         past.length ? (
           <ul className="gd-rows">
             {past.map((g) => {
-              const f = fired(g);
               const st = tag<GuardState>(g.state);
+              const part = sold(g);
+              const f = st === 'Fired' ? part : null;
               const hash = endTx(g.id, f ? 'guard_fired' : 'guard_cancelled');
               return (
                 <li key={String(g.id)} className={f ? 'fired' : ''}>
@@ -632,11 +658,13 @@ function History({ past, events, me, mine, now }: { past: Guard[]; events: TwEve
                     {f ? (
                       <>
                         <b>Fired</b> {amount(f.amount_in)} DUSD swapped for {amount(f.amount_out)} SAFE at {fromP14(f.price).toFixed(3)}
+                        {f.parts > 1 && `, in ${f.parts} parts`}
                       </>
                     ) : (
                       <>
                         <b>{st === 'Cancelled' ? 'Cancelled' : st === 'Watching' || st === 'Armed' ? 'Expired' : st}</b> {amount(g.cap, 0)} DUSD
                         at {fromP14(g.trigger).toFixed(3)}
+                        {part && `, after ${amount(part.amount_in)} swapped for ${amount(part.amount_out)} SAFE`}
                       </>
                     )}
                   </span>
@@ -713,7 +741,8 @@ function describe(e: TwEvent, mine: boolean) {
     case 'guard_fired':
       return (
         <>
-          <b>Fired</b> {amount(d.amount_in as bigint)} DUSD swapped for {amount(d.amount_out as bigint)} SAFE {you}
+          <b>{d.left ? 'Sold a part:' : 'Fired'}</b> {amount(d.amount_in as bigint)} DUSD swapped for {amount(d.amount_out as bigint)} SAFE
+          {d.left ? `, ${amount(d.left as bigint)} left` : ''} {you}
         </>
       );
     case 'guard_cancelled':

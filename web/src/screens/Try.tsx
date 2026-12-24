@@ -8,7 +8,6 @@ import {
   explain,
   faucet,
   feedPrices,
-  fired,
   guardsOf,
   health,
   poke,
@@ -16,6 +15,7 @@ import {
   SAFE,
   setFeed,
   simulatePoke,
+  sold,
   swapBack,
   tag,
   type FeedPrice,
@@ -83,14 +83,14 @@ export function Try() {
     [guards],
   );
 
-  // flash the room red when a guard of ours fires while we watch
-  const seenFired = useRef<bigint | null | undefined>(undefined);
+  // flash the room red when a guard of ours swaps while we watch
+  const seenSwaps = useRef<number | null>(null);
   useEffect(() => {
     if (guards === null) return;
-    const id = lastFired?.id ?? null;
-    if (seenFired.current !== undefined && id !== null && id !== seenFired.current) setFlash((n) => n + 1);
-    seenFired.current = id;
-  }, [guards, lastFired]);
+    const swaps = guards.reduce((n, g) => n + (sold(g)?.parts ?? 0), 0);
+    if (seenSwaps.current !== null && swaps > seenSwaps.current) setFlash((n) => n + 1);
+    seenSwaps.current = swaps;
+  }, [guards]);
 
   // ───────── reading the chain ─────────
   // Reads always use the wallet of the latest render, even when called from an older closure
@@ -183,7 +183,7 @@ export function Try() {
     keeperBusy.current = true;
     simulatePoke(wallet.address, id)
       .then(async (r) => {
-        if (r === 'Armed' || r === 'Disarmed' || r === 'Fired') {
+        if (r === 'Armed' || r === 'Disarmed' || r === 'Fired' || r === 'FiredPart') {
           // The page keeps the guard too, in the background. The keeper on GitHub may get there
           // first; then this poke fails harmlessly and the refresh shows what happened.
           await send(null, () => poke(wallet, id)).catch(() => {});
@@ -296,7 +296,8 @@ export function Try() {
 
   const changed = pending.filter((v) => v !== null).length;
   const canDrag = !!wallet && !work && phase !== 'start';
-  const rec = lastFired ? fired(lastFired) : null;
+  const rec = lastFired ? sold(lastFired) : null;
+  const part = live ? sold(live) : null; // sold already, with more to go
   const hash = lastFired ? fireTx[String(lastFired.id)] : undefined;
 
   // what to do now, in plain words: the heading is the instruction, the text says why
@@ -329,15 +330,17 @@ export function Try() {
       tone: 'amber',
       text:
         median !== null && median >= trigger
-          ? 'The price is back above your line, so Tripwire stands down.'
+          ? `The price is back above your line, so Tripwire stands down${part ? ' and keeps the rest of your DUSD' : ''}.`
           : left > 0
             ? `Tripwire waits ${confirm} seconds to be sure the drop is real, then swaps your DUSD for SAFE.`
-            : 'Swapping your DUSD for SAFE now.',
+            : part
+              ? `${amount(part.amount_in, 0)} DUSD became ${amount(part.amount_out)} SAFE. The pool can’t take the rest at a fair price yet, so it goes in parts.`
+              : 'Swapping your DUSD for SAFE now.',
     },
     out: {
       word: 'You’re out',
       tone: 'red',
-      text: 'Tripwire swapped your DUSD for SAFE at a fair price, before it could fall further.',
+      text: `Tripwire swapped your DUSD for SAFE at a fair price${rec && rec.parts > 1 ? `, in ${rec.parts} parts` : ''}, before it could fall further.`,
     },
   };
   // while the first click works: a wallet, free coins, then the guard
@@ -387,7 +390,7 @@ export function Try() {
   } else if (phase === 'below') primary = { label: 'Starting the wait', off: true };
   else if (phase === 'unsure') primary = { label: 'Put the price back to 1.000', onClick: () => feeds([1, 1, 1]) };
   else {
-    primary = { label: left > 0 ? `Swapping in ${left}s` : 'Swapping', off: true };
+    primary = { label: left > 0 ? `Swapping in ${left}s` : part ? 'Swapping the rest' : 'Swapping', off: true };
     secondary = { label: 'Put the price back', onClick: () => feeds([1, 1, 1]) };
   }
   if (changed && !work) secondary = { label: 'Undo', onClick: () => setPending([null, null, null]) };
