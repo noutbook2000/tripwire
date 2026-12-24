@@ -13,7 +13,7 @@ change your rules after you set them.
 </p>
 
 **Live:** https://tripwire-phi-three.vercel.app (nothing to install, no wallet needed)  
-**Video (2:07):** https://youtu.be/Rpc2965WFuY
+**Video (2:21):** https://youtu.be/a2t5AcLpE9Y
 
 Stellar now carries many dollars: USDC, PYUSD, USDT0, USDe and more. Each one can break. Tripwire
 is for treasuries, payment companies with float, DAOs and anyone else who holds several stablecoins
