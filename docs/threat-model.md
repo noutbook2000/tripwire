@@ -2,7 +2,7 @@
 
 What could go wrong with a Tripwire guard, what stops it, what is left over, and where it is
 tested. This covers the contract deployed on testnet
-(`CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK`), the keeper and the site. Nothing here
+(`CBW6FEEGXMSTKGYKDOEDGAOHSL62JHDLUPVJCP7OITR2ZHZ52NM6ATOM`), the keeper and the site. Nothing here
 has been audited.
 
 ## What a guard may do

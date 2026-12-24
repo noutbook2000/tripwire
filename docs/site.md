@@ -12,10 +12,10 @@
   *Guard 1,000 DUSD at …* makes a throwaway test wallet, takes 1,000 DUSD from the faucet and
   guards it at that line. *Crash the price to …* drops two of the three open price sources
   (feeds) under your line; the page acts as a keeper while it is open (the [keeper](keeper.md)
-  runs anyway), so you watch the guard arm, wait out its 30-second window and fire through the
-  real Soroswap pool. *Make one source lie* moves only one source, which the median ignores.
-  *Play again at …* swaps the SAFE back to DUSD through the same pool and starts over. You can
-  also drag any source yourself.
+  runs anyway), so you watch the guard arm, wait out its 30-second window and fire through a
+  real pool, on Aquarius or Soroswap, whichever pays more. *Make one source lie* moves only one
+  source, which the median ignores. *Play again at …* swaps the SAFE back to DUSD on Soroswap and
+  starts over. You can also drag any source yourself.
 - **Your guards** (`#/guards`): the app itself, with your own wallet. *Connect a wallet* lists
   the wallets that can sign on testnet: the extensions [Varial](https://varialwallet.com) (the
   list still shows its old name, Freighter), [Hana](https://hanawallet.io) and

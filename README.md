@@ -43,7 +43,8 @@ There was no Soroban pool in 2023, so the test's pool is a stand-in that pays 0.
    line first if you want another price.
 3. **Click *Make one source lie*.** One of three price sources now says $0.40. Nothing fires.
 4. **Click *Crash the price to 0.930*** (under a minute). The guard arms, waits out its 30 seconds
-   and swaps through the real Soroswap pool. *See the swap on Stellar Expert* opens the transaction.
+   and swaps through a real Aquarius or Soroswap pool, whichever pays more. *See the swap on Stellar
+   Expert* opens the transaction.
 5. **Open *Your guards*** to do it with your own wallet on testnet: Varial (formerly Freighter),
    xBull, Albedo, Hana, Rabet, or a test wallet made in the browser.
 6. **Open *Check a wallet*** and click *Try a large exchange wallet*: what a depeg would cost a real
@@ -56,13 +57,13 @@ demo says so, and *Guard* puts them back at $1.000. What every page does: [docs/
 
 | Claim | Check |
 | --- | --- |
-| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([78267fe1…](https://stellar.expert/explorer/testnet/tx/78267fe1af28d6d92e631f0d7f23eac8297c8b26da7090a93ed1662ac3e3a592)); coins move inside the firing transaction ([a97b970e…](https://stellar.expert/explorer/testnet/tx/a97b970ec906a2bebc41441bbc03a1763a7779897b448243151d7102b5160a16)); `cancel_guard` sets the allowance back to zero ([629b463c…](https://stellar.expert/explorer/testnet/tx/629b463cfd1f4cac87ac639d6021b13d4e2e384c7c60078cad75b6183dd6a118)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`. |
+| Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([3f3f9009…](https://stellar.expert/explorer/testnet/tx/3f3f900927b3e0c90e4dd241ad4b19e7c5b3c69554bdf2edc285f0231bbac0f9)); coins move inside the firing transaction ([d242baad…](https://stellar.expert/explorer/testnet/tx/d242baad89af94661d231d1a8bacbad467554ffd5449a51bd3b0213187f2b4ac)); `cancel_guard` sets the allowance back to zero ([945a4089…](https://stellar.expert/explorer/testnet/tx/945a4089cd7cba3f2834a4060aaf56b364b95abe680befc13b52f2bdddb5081f)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`. |
 | One lying oracle can't set it off, or stop it | Step 3 above. Tests `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, `a_lying_minority_can_neither_move_nor_stop_the_price` (1,500 random cases), `even_an_absurd_lie_cannot_stop_the_price`. |
 | A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed`, `guards_fire_only_after_the_wait_and_never_below_the_floor` (120 random guards). |
-| A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest: 3,000 DUSD left in 3 parts on testnet ([750](https://stellar.expert/explorer/testnet/tx/af74ec88a4fccda86f6084f163243f650f4d33e3f5eb1bcbd8d7918f8dd14a33), [1,125](https://stellar.expert/explorer/testnet/tx/0c936939108e750f4740fdea71f0b5f133a542c91935e1ef36406c068fc1fe43), [1,125](https://stellar.expert/explorer/testnet/tx/6ea6c869a93e68b86ccc88b6bee17c9d3513bc39adb01ffd685641daa9fd3160)). Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet. |
-| It sells where the money is | It asks Soroswap and up to two Aquarius pools, and takes the best price. The tests run it on a copy of the real mainnet pools: 1,000,000 PYUSD leaves in one swap for 998,649 USDC, where Soroswap alone has no pool at all. Tests `a_million_pyusd_leaves_in_one_swap`, `a_guard_sells_far_more_with_aquarius_than_without`, `a_pool_aquarius_paused_is_passed_over` ([the tests](contracts/tripwire/tests/mainnet.rs)). |
+| A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest: 3,000 DUSD left in 3 parts on testnet ([1,500](https://stellar.expert/explorer/testnet/tx/698760d1985a58108b8fb8e52eb7c0b6647569206f198b2c0cb52754aea506ff), [375](https://stellar.expert/explorer/testnet/tx/2906000c2d8d12b17706764f5312c24df4a6bf95b42b6f9e7895fdc4881556af), [1,125](https://stellar.expert/explorer/testnet/tx/7e94bbe9cee8cbf3785b3e99bb75c5107ac7715af1b5292510ed4133e474261a)). Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet. |
+| It sells where the money is | It asks Soroswap and up to two Aquarius pools, and takes the best price: on testnet 500 DUSD left on Aquarius for 499.00 SAFE when Soroswap offered 486.79 ([63406483…](https://stellar.expert/explorer/testnet/tx/63406483decc9f2a666fb229729cc2a31c079b52cc9214a43de0c9be926d7b53)). The tests run it on a copy of the real mainnet pools: 1,000,000 PYUSD leaves in one swap for 998,649 USDC, where Soroswap alone has no pool at all. Tests `a_million_pyusd_leaves_in_one_swap`, `a_guard_sells_far_more_with_aquarius_than_without`, `a_pool_aquarius_paused_is_passed_over` ([the tests](contracts/tripwire/tests/mainnet.rs)). |
 | Nobody can change your rules, not even us | A guard copies its oracle set when it is created; the router is fixed; there is no upgrade function. Test `admin_changes_do_not_touch_existing_guards`. |
-| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. With no page open, it fired a guard on the previous contract ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)). Recorded runs: [docs/keeper.md](docs/keeper.md#recorded-runs). |
+| No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. With no page open, it fired a guard on an earlier contract ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)). Recorded runs: [docs/keeper.md](docs/keeper.md#recorded-runs). |
 
 All 60 tests run on every push. The full testnet run, step by step with its transactions:
 [docs/testnet-run.md](docs/testnet-run.md). What can still go wrong: [docs/threat-model.md](docs/threat-model.md).
@@ -119,23 +120,25 @@ far as someone refills them.
 
 | Contract | Address |
 | --- | --- |
-| Tripwire | `CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK` |
+| Tripwire | `CBW6FEEGXMSTKGYKDOEDGAOHSL62JHDLUPVJCP7OITR2ZHZ52NM6ATOM` |
 | DUSD (demo coin to protect) | `CBGPZ6LY5EUYZ4WBJG2TVEK3BKKSAXCBJJDDQ5IVV7C2F5MDY5DXHQHS` |
 | SAFE (demo exit coin) | `CAL7KW5PGM4XK7K25JA67LEMFN3GYQ6IXB2JQO7532QHCLR3O3OXVRS6` |
 | Demo feeds A, B, C | `CAY2PXJO…T3PD`, `CA76K3QK…6WTE`, `CD3ZGZL6…DLLI` |
 | Soroswap router (testnet) | `CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD` |
 | DUSD/SAFE Soroswap pair | `CDFVZYL4YA4PTWLVX24JKDQY32MAP2C2EURHOLO6ISTZZCTS3VKQ6U5M` |
+| Aquarius router (testnet) | `CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD` |
+| DUSD/SAFE Aquarius pool | `CANQ6QFHP72VD3NNQLFXV3BPZYMMS25AZKGE3B3IGY4Y6YAS7S4OGJEO` |
 
 Everything, with the earlier contracts and why each was replaced:
 [docs/deployments.md](docs/deployments.md). To check that the deployed Tripwire is this code:
 
 ```bash
 stellar contract build --package tripwire
-stellar contract fetch --network testnet --id CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK -o onchain.wasm
+stellar contract fetch --network testnet --id CBW6FEEGXMSTKGYKDOEDGAOHSL62JHDLUPVJCP7OITR2ZHZ52NM6ATOM -o onchain.wasm
 shasum -a 256 target/wasm32v1-none/release/tripwire.wasm onchain.wasm
 ```
 
-On Dec 24, 2026 both were `7dd1cbb590b90ec03343793faecfc1a7bdd5076a9742f083f21ad4053c3404a8`
+On Dec 24, 2026 both were `feae4c5b5b7ec50eb272a427510e9173d8daf3598701cdfb7daf2f309e5d1cfe`
 (stellar-cli 30.0.1, Rust 1.100.1; another compiler version may give a different hash).
 
 ## How to run

@@ -31,6 +31,9 @@ coins = lambda k: "{:,.2f}".format(int(f[k]) / 1e7)
 sold = "sold " + coins("amount_in") + " DUSD for " + coins("amount_out") + " SAFE, parts: " + str(f["parts"]) if f else "sold nothing"
 print(g["state"], sold)'; }
 
+HAVE=$(as "$HOLDER" "$DUSD" --send=no -- balance --id "$H" | tr -d '"')
+[ "$HAVE" -ge $CAP ] || { echo "the holder needs 3,000 DUSD and has $((HAVE / 10000000)): take more from the faucet (1,000 an hour)"; exit 1; }
+
 trap 'say "feeds back to 1.00"; feeds "$DUSD" 100000000000000' EXIT
 
 say "feeds at 1.00, then a guard on 3,000 DUSD: line at 0.985, no wait, 0.1% slippage"

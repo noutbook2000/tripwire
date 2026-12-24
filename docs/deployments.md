@@ -12,6 +12,8 @@ the current one.
   see [docs/threat-model.md](threat-model.md#fixed-since-the-first-contracts).
 - `CBDHARQPLX4BSDVF65UDBPTH4W2QDHQ2IV6LHJ5UDIRRYVP3BCB2AFCL` (Dec 19–24): it sold the whole
   guard in one swap or nothing, so a guard bigger than the pool could take would not have got out.
+- `CAJGXN4FBSPDQ4SMKAHEHMCAZZOOM3JF3HLJCCUBJ4OVRZSR6XOPG4EK` (Dec 24): it sold only on Soroswap,
+  while nearly all the stablecoin money on Stellar mainnet is in Aquarius pools.
 
 ## Your own deployment
 

@@ -51,7 +51,7 @@ echo "pool $POOL"
 say "100,000 of each coin"
 N=$((100000 * UNIT))
 for T in "$DUSD" "$SAFE"; do inv "$T" -- mint --to "$A" --amount $N >/dev/null; done
-inv "$POOL" -- deposit --user "$A" --desired_amounts "[\"$N\",\"$N\"]" --min_shares 0 >/dev/null
+inv "$POOL" -- deposit --user "$A" --amounts "[\"$N\",\"$N\"]" --min_shares 0 >/dev/null
 inv "$POOL" --send=no -- get_reserves
 
 say "write $D"
