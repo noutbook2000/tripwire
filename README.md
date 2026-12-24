@@ -52,8 +52,8 @@ Nothing to install and no wallet of your own. To run it on your machine, see [Ho
    your phone when it arms or fires.
 6. **Open *Check a wallet*** and paste a Stellar mainnet address, or click *Try a large exchange
    wallet*. The page reads the wallet's stablecoins and their live prices and shows what a fall
-   to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at your line (drag it).
-   Nothing to sign.
+   to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at your line (drag it). Only
+   what Stellar's pools would take right now counts as guarded. Nothing to sign.
 
 The demo's three price sources are shared and open, so the last visitor may have left them
 crashed. The demo says so, and *Guard* puts them back at $1.000.
@@ -64,12 +64,14 @@ Each promise on the site, and where to check it:
 | --- | --- |
 | Your coins stay in your wallet until it fires | `create_guard` only sets a capped allowance ([04179670…](https://stellar.expert/explorer/testnet/tx/04179670808230f83def7ce60efc47a65087fd02e04eb129777b565cc2cf83a2)); coins move inside the firing transaction ([bb8f8c42…](https://stellar.expert/explorer/testnet/tx/bb8f8c42dcbe2a6bd43008d604173bc8d0293fd1931741888e3af09b23d6a4cf)); `cancel_guard` sets the allowance back to zero ([684c0f0b…](https://stellar.expert/explorer/testnet/tx/684c0f0bb0d496ad880facb83a9cbc5550385d43c94bfb4b600e6d9ca002a52f)). Tests `create_sets_a_capped_allowance_in_the_same_call`, `cancel_revokes_the_allowance`, `cancel_signed_earlier_still_lands_ledgers_later`. |
 | One lying oracle can't set it off | *Make one source lie* above. Tests `one_lying_feed_is_dropped_as_an_outlier`, `one_rogue_feed_cannot_fire`, `stale_data_means_unsure_not_fire`, `a_lying_minority_can_neither_move_nor_stop_the_price` on 1,500 random cases, and `even_an_absurd_lie_cannot_stop_the_price`. |
-| A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed` and `guards_fire_only_after_the_wait_and_never_below_the_floor` (60 random guards, 1,864 pokes); numbers in the [recorded run](docs/testnet-run.md). |
+| A fair price or no swap | The swap must return the oracle value minus your slippage limit, or it reverts and the guard stays armed. Tests `a_bad_pool_price_reverts_and_keeps_the_guard_armed` and `guards_fire_only_after_the_wait_and_never_below_the_floor` (120 random guards, 3,953 pokes); numbers in the [recorded run](docs/testnet-run.md). |
+| A shallow pool doesn't trap a big guard | It sells the part the pool takes at that price and stays armed for the rest. Test `a_guard_too_big_for_the_pool_leaves_in_parts` runs the real Soroswap contracts, copied from testnet: 80,000 DUSD leave through a pool of about 100,000 in 13 parts as traders refill it, none under the floor. What the pools hold today: [Market depth](#market-depth). |
 | Nobody can change your rules, not even us | Each guard keeps a copy of its oracle set; the router is fixed at deployment. Test `admin_changes_do_not_touch_existing_guards`. |
 | No bot of your own to run | [The keeper](https://github.com/noutbook2000/tripwire/actions/workflows/keeper.yml) checks every live guard every 20 seconds in public runs, and anyone else may poke too. On the current contract it armed a guard 30 seconds after the price fell and fired it after the 2-minute wait, with no page open ([256e33d9…](https://stellar.expert/explorer/testnet/tx/256e33d9590ab2f52ab2c2ea20f635c68afa9ff7763005196955e13e69095a13)); see [The keeper](#the-keeper). |
 
-All 37 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs), the random-input tests in
-[`contracts/tripwire/tests/random.rs`](contracts/tripwire/tests/random.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
+All 45 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs), the random-input tests in
+[`contracts/tripwire/tests/random.rs`](contracts/tripwire/tests/random.rs), the real-Soroswap ones in
+[`contracts/tripwire/tests/soroswap.rs`](contracts/tripwire/tests/soroswap.rs) and the two demo contracts) run on every push: [![ci](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml/badge.svg)](https://github.com/noutbook2000/tripwire/actions/workflows/ci.yml)
 
 ## How it works
 
@@ -83,7 +85,9 @@ All 37 tests ([`contracts/tripwire/src/test.rs`](contracts/tripwire/src/test.rs)
    - back above: it is **disarmed**.
 3. **Firing** pulls the coin (up to the cap and your balance), swaps it on Soroswap and sends the
    result to you, minus an optional tip for whoever fired it. The swap must return at least the
-   oracle fair value minus your slippage limit, or nothing happens and the guard stays armed.
+   oracle fair value minus your slippage limit. If the pool is too shallow for all of it, the
+   guard tries a half, a quarter and so on, sells the first part that clears that floor and stays
+   armed for the rest; if no part does, nothing happens.
 
 ```
 holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap pool
@@ -104,6 +108,25 @@ holder wallet ──allowance──▶ Tripwire ──swap──▶ Soroswap poo
   the trigger.
 - **Bounded execution.** Cap, slippage limit (max 10%), tip (max 1%) and allowance expiry are
   all set by the holder.
+
+### Market depth
+
+A guard can only save what somebody will buy. *Check a wallet* reads the pools live; this is what
+one swap could sell on Stellar mainnet on Dec 24, 2026, within 1% of the oracle price:
+
+| Coin | Deepest pool, all on Aquarius | Soroswap |
+| --- | --- | --- |
+| USDC | $4,330,000 (into PYUSD) | $71 |
+| PYUSD | $3,470,000 (into USDC) | no pool |
+| USDT0 | $756,000 (into USDC) | no pool |
+| EURC | €1,190 (into USDC) | €39 |
+| USDe | nothing | no pool |
+
+Tripwire swaps through Soroswap, and on testnet that is enough. On mainnet the depth is on
+[Aquarius](https://aqua.network), so a guard there needs Aquarius as its exchange first. That is
+**not done yet**, and it comes before any mainnet deployment. In a real run on a coin everyone
+sells at once and pools get thinner than this; selling in parts helps only as far as someone
+refills them.
 
 What can still go wrong, what is left over and how each rule is tested:
 [docs/threat-model.md](docs/threat-model.md). The random tests found one bug there: in the first
@@ -185,8 +208,8 @@ On Dec 19, 2026 both were `58d567ddbb76c65a404ae32fd46b92ca36a809f507fde5a6c9be4
     10 min), and under *Slippage, keeper tip, expiry* the slippage limit, the keeper tip and when
     the guard expires. One signature creates the guard and its allowance;
   - each live guard: *Watching*, *Under the line*, *Armed* with a countdown, or *Unsure* when the
-    feeds disagree; the price against your line; what you would get if it fired now; *Run the
-    keeper now* and *Cancel guard*;
+    feeds disagree; the price against your line; what you would get if it fired now, and what is
+    already sold when it goes in parts; *Run the keeper now* and *Cancel guard*;
   - alerts: a link to your topic on [ntfy](https://ntfy.sh), where the keeper posts a push for
     each event of your guards ([Alerts](#alerts));
   - past guards with what they swapped (*Your guards*), and the contract's recent events
@@ -196,7 +219,10 @@ On Dec 19, 2026 both were `58d567ddbb76c65a404ae32fd46b92ca36a809f507fde5a6c9be4
   stablecoin by contract address, derived from the asset's code and issuer, so a look-alike asset
   with the same code never counts. With the home page's live prices, the page shows what the
   wallet holds and what a fall to 0.950, 0.900 or 0.870 would cost it, left alone and guarded at
-  your line (assuming the guard swaps near the line with 1% slippage; a sudden gap swaps lower).
+  your line. It assumes the guard swaps near the line (a sudden gap swaps lower) and counts as
+  guarded only what one swap could sell now within 1%, worked out from the reserves of the deepest
+  Aquarius and Soroswap pools ([`web/src/lib/depth.ts`](web/src/lib/depth.ts)); the page also says
+  how much of that Soroswap alone would take.
   Mainnet and read-only: nothing to sign or connect. *Try a large exchange wallet* checks an
   address labelled as an exchange in Stellar Expert's directory, for anyone without a mainnet
   wallet.
@@ -210,7 +236,8 @@ A guard only moves when someone calls `poke`. Anyone may, and the contract pays 
 in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
 
 - it lists every live guard, checks the price once per oracle set, simulates `poke` for the guards
-  below their line and sends a transaction only when it changes something (armed, fired, disarmed);
+  below their line and sends a transaction only when it changes something (armed, fired, sold a
+  part, disarmed);
 - it holds no key: the first time it has something to send it makes a fresh testnet account and
   has Friendbot fund it (or it signs with `KEEPER_SECRET` if you set one);
 - [GitHub Actions](.github/workflows/keeper.yml) runs it so guards fire with the site closed.
@@ -220,7 +247,7 @@ in the guard. [`keeper/keeper.mjs`](keeper/keeper.mjs) is that someone:
 - it also tends the demo pool every 10 minutes ([`keeper/demo-pool.mjs`](keeper/demo-pool.mjs)). The demo's prices
   are set by hand, but its Soroswap pool is real, and every demo guard that fires sells DUSD into
   it. Left alone, a DUSD would buy less and less SAFE until the pool paid less than the guard's
-  floor and Tripwire refused to swap (as it should). So when a DUSD buys more than 1% away from
+  floor and Tripwire sold smaller parts, then nothing (as it should). So when a DUSD buys more than 1% away from
   one SAFE, the keeper takes coins from the demo faucet and swaps them the other way. A real
   market needs none of this. First run, Dec 18: the pool had drifted to 0.945 SAFE per DUSD and
   three runs put it back to 1.000 ([ee90fe02…](https://stellar.expert/explorer/testnet/tx/ee90fe028942de5544444ec3b7f0cb653b097d39dc6f466040e34c6babb3d8e9),
@@ -246,6 +273,7 @@ sign-up ([`keeper/alerts.mjs`](keeper/alerts.mjs)). Each owner has a topic, `tw-
 | `guard_armed` | **Guard #20 armed: DUSD at 0.950.** DUSD is under your line at 0.970. If it stays under for 2 min, Tripwire swaps it into SAFE. |
 | `guard_disarmed` | **Guard #20 stood down.** DUSD is back at 0.990, above your line at 0.970. Still watching. |
 | `guard_fired` | **Guard #20 fired.** 1,000 DUSD swapped for 986.18 SAFE at 0.950, sent to your wallet. |
+| `guard_fired`, some left | **Guard #20 sold a part.** 500 DUSD swapped for 471.03 SAFE at 0.950, sent to your wallet. The pool can't take the other 500 DUSD at a fair price yet: they go as it refills, or stay yours if DUSD comes back over your line. |
 | `guard_cancelled` | **Guard #21 cancelled.** Tripwire can no longer move your DUSD: the allowance is back to zero. |
 
 Armed and fired go out at high priority. Tapping a push opens its transaction on Stellar Expert.
@@ -316,7 +344,7 @@ imports neither module, and the built site contains none of their code.
 ### Contracts
 
 ```bash
-cargo test                              # 37 tests: tripwire (22 unit, 5 random-input), demo-oracle, demo-token
+cargo test                              # 45 tests: tripwire (27 unit, 5 random-input, 3 on real Soroswap), demo-oracle, demo-token
 TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release   # a longer random run, about 4 min
 stellar contract build                  # wasm in target/wasm32v1-none/release/
 ```
@@ -353,6 +381,7 @@ stellar keys generate tw-holder --network testnet --fund
 stellar keys generate tw-keeper --network testnet --fund
 scripts/deploy-testnet.sh               # builds and deploys your own copy; writes deployments/testnet.json
 scripts/e2e-testnet.sh                  # guard → rogue feed ignored → depeg → armed → fired → cancel
+scripts/e2e-parts-testnet.sh            # a guard too big for the pool: sells a part, the keeper sells the rest
 ```
 
 `scripts/deploy-tripwire.sh` deploys only a new Tripwire contract onto the demo coins, feeds and
@@ -369,7 +398,7 @@ one.
 contracts/tripwire      the guard: markets, guards, health, poke, fire
 contracts/demo-oracle   open SEP-40 feed for the demo
 contracts/demo-token    SEP-41 token with a public faucet for the demo
-scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh
+scripts/                deploy-testnet.sh, deploy-tripwire.sh, e2e-testnet.sh, e2e-parts-testnet.sh, soroswap-copy.mjs
 deployments/            testnet addresses
 web/                    monitor, testnet demo, your guards, wallet check (React, Vite, stellar-sdk, Stellar Wallets Kit)
 keeper/                 pokes every live guard, sends alerts, tends the demo pool and prices; run by .github/workflows/keeper.yml

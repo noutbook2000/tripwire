@@ -7,12 +7,12 @@ README explains the product; this file says how the code fits together and how t
 
 | What | Where | Command |
 | --- | --- | --- |
-| contract tests (37) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
+| contract tests (45) | repo root | `cargo test` (a longer random run: `TRIPWIRE_CASES=3000 cargo test -p tripwire --test random --release`) |
 | contract wasm | repo root | `stellar contract build` (Stellar CLI 30; plain `cargo build` for wasm is refused by soroban-sdk 30) |
 | web app, dev | `web/` | `npm ci && npm run dev` (Node 22.12+) |
 | web app, type check and build | `web/` | `npm run build` (`tsc -b && vite build`) |
 | keeper, one pass | `keeper/` | `npm ci && node keeper.mjs` |
-| end-to-end on testnet | repo root | `scripts/e2e-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
+| end-to-end on testnet | repo root | `scripts/e2e-testnet.sh`, then `scripts/e2e-parts-testnet.sh` (needs CLI identities `tw-holder`, `tw-keeper`) |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, the wasm build and a
 clean web build on every push. A change is done when all three pass.
@@ -21,12 +21,15 @@ clean web build on every push. A change is done when all three pass.
 
 ```
 contracts/tripwire/src/lib.rs    the guard contract: markets, guards, health, poke, fire
-contracts/tripwire/src/test.rs   its tests, with a mock router that has Soroswap's auth flow
+contracts/tripwire/src/test.rs   its tests
 contracts/tripwire/tests/random.rs  random-input tests: the price rule against a plain model, liars, guards over many steps
+contracts/tripwire/tests/soroswap.rs  guards on the real Soroswap contracts, from soroswap-testnet.txt (a copy of testnet entries)
+contracts/tripwire/tests/common/router.rs  the mock router of the first two, with Soroswap's auth flow
 contracts/demo-oracle            open SEP-40 feed (anyone may set a price) for the demo
 contracts/demo-token             SEP-41 token with a public faucet (1,000 an hour) for the demo
 deployments/testnet.json         every testnet address; the web app and the keeper import it
-scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh
+scripts/                         deploy-testnet.sh (all), deploy-tripwire.sh (contract only), e2e-testnet.sh,
+                                 soroswap-copy.mjs (makes soroswap-testnet.txt again; read-only)
 keeper/keeper.mjs                pokes every live guard; .github/workflows/keeper.yml runs it in 55-minute watches
 keeper/demo-pool.mjs             keeps the demo DUSD/SAFE pool near 1:1 (--tend-demo-pool)
 keeper/demo-feeds.mjs            renews demo prices nobody has set for two days (--tend-demo-feeds)
@@ -39,6 +42,7 @@ web/src/lib/tripwire.ts          every contract call the site makes, events, err
 web/src/lib/wallet.ts            Freighter, the kit wallets (xBull, Albedo, Hana, Rabet) and the browser test wallet, behind one Signer
 web/src/lib/alerts.ts            the owner's ntfy topic and link (the keeper posts, the page only links)
 web/src/lib/mainnet.ts           read-only mainnet prices (RedStone, Reflector) by simulation; a wallet's stablecoins (Horizon)
+web/src/lib/depth.ts             what one swap could sell on mainnet now, from the reserves of the deepest pools
 web/src/screens/                 Home (monitor), Try (demo, #/try), Guards (your guards, #/guards), Check (a mainnet wallet, #/check)
 web/src/components/Wire.tsx      the red string drawn across the pages
 web/src/components/Chrome.tsx    app bar, toast, Choice (a word that opens a short list), Menu (the wallet list)
@@ -49,10 +53,12 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
 
 - `create_guard(owner, p)`: one owner signature stores the guard and sets a capped, expiring
   SEP-41 allowance on the watched coin. One live guard per owner and coin (`GuardExists`).
-- `poke(id, keeper)`: anyone. Healthy, Unsure, Armed, Waiting, Disarmed or Fired. Firing does
+- `poke(id, keeper)`: anyone. Healthy, Unsure, Armed, Waiting, Disarmed, Fired or FiredPart. Firing
+  picks the amount (all of it, or the first of a half, a quarter … that the pool takes at the floor),
   `transfer_from`, then the Soroswap swap with `to` = Tripwire (its nested transfer is
   pre-authorized with `authorize_as_current_contract`, which covers only the next call), then
-  pays the owner and the keeper's tip.
+  pays the owner and the keeper's tip. After a part the guard stays Armed; `outcome` holds the
+  totals so far, so a guard with an outcome is not always done: look at `state`.
 - `cancel_guard(id)`: owner only; sets the allowance back to zero.
 - `preview(id)`, `health(token)`, `guards_of(owner)`: read-only, used by the site and the keeper.
 - Prices: the median of a guard's SEP-40 feeds after dropping stale, missing and outlying ones,
@@ -75,8 +81,15 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
   that move them put them back to $1.00. A guard trusts a reading for three days; the keeper's
   `--tend-demo-feeds` renews any demo price nobody has set for two days.
 - **The demo pool drifts.** Every demo fire sells DUSD into the DUSD/SAFE pool. The keeper's
-  `--tend-demo-pool` swaps faucet coins back when it is more than 1% off; without it, demo fires
-  start to revert with `SwapShort` (#15) once the pool pays less than the guard's floor.
+  `--tend-demo-pool` swaps faucet coins back when it is more than 1% off; without it, demo guards
+  start to sell in parts and then revert with `SwapShort` (#15) once the pool pays less than the
+  guard's floor.
+- **The contract picks the size of a part, never the keeper.** `poke` takes no amount, so nobody can
+  choose to sell someone's coins in crumbs. The quote only picks the size: what the swap really
+  paid is checked against the floor afterwards.
+- **The pools in `depth.ts` are a list.** It names the pools with real money in them on Dec 24, 2026;
+  a new deep pool has to be added by hand. Its formulas match the pools' own `estimate_swap`
+  within 0.01%.
 - **Alerts are a courtesy, not a source of truth.** ntfy.sh topics are public and anyone can post
   to one, so every alert links its transaction and nothing reads alerts back. ntfy.sh refuses
   posts that carry a browser `Origin` (HTTP 403), so only the keeper posts; the page only links.
@@ -84,7 +97,7 @@ docs/threat-model.md             threats, what stops each, what is left over, kn
   `tests/random.rs` must agree; a change to one needs the same change to the other, and to
   `docs/threat-model.md` if it moves a limit.
 - **Testnet can get dear.** When testnet's state outgrows its target, rent climbs thousands of
-  times (since Dec 22, 2026 a guard costs hundreds of XLM). A transaction's own fee field ends at
+  times (on Dec 22, 2026 a guard cost hundreds of XLM; two days later, 0.12 again). A transaction's own fee field ends at
   about 429 XLM, so above that, or when the signer can't pay, `pay.ts` and `keeper/pay.mjs` put the
   signed transaction into a fee bump paid by a throwaway Friendbot account. Keep the two in step.
 - **Guard ids are a shared counter.** `create_guard` names a few ids after its own in the
