@@ -15,3 +15,4 @@ soroban-sdk = { workspace = true }
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 demo-oracle = { path = "../demo-oracle" }
+soroban-ledger-snapshot = "30.0.0"

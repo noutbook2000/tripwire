@@ -1,61 +1,17 @@
 extern crate std;
 
+#[path = "../tests/common/router.rs"]
+mod router;
+
 use super::*;
 use demo_oracle::{Asset as OAsset, DemoOracle, DemoOracleClient};
+use router::{MockRouter, MockRouterClient};
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events, Ledger, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Env, IntoVal, Vec,
+    vec, Address, Env, Event, IntoVal, Vec,
 };
-
-// ───────────── a stand-in for the Soroswap router, with the same auth flow ─────────────
-// The real router does `to.require_auth()` and then `token.transfer(to, pair, amount_in)`,
-// so the caller must pre-authorize that nested transfer. This mock does the same, with
-// itself as the "pair", and pays out at a settable rate.
-
-#[contract]
-pub struct MockRouter;
-
-#[contractimpl]
-impl MockRouter {
-    pub fn set_rate(env: Env, num: i128, den: i128) {
-        env.storage().instance().set(&symbol_short!("num"), &num);
-        env.storage().instance().set(&symbol_short!("den"), &den);
-    }
-
-    pub fn router_pair_for(env: Env, _a: Address, _b: Address) -> Address {
-        env.current_contract_address()
-    }
-
-    pub fn router_get_amounts_out(env: Env, amount_in: i128, _path: Vec<Address>) -> Vec<i128> {
-        vec![&env, amount_in, Self::out(&env, amount_in)]
-    }
-
-    pub fn swap_exact_tokens_for_tokens(
-        env: Env,
-        amount_in: i128,
-        amount_out_min: i128,
-        path: Vec<Address>,
-        to: Address,
-        deadline: u64,
-    ) -> Vec<i128> {
-        to.require_auth();
-        assert!(env.ledger().timestamp() <= deadline, "expired");
-        let out = Self::out(&env, amount_in);
-        assert!(out >= amount_out_min, "insufficient output");
-        let me = env.current_contract_address();
-        TokenClient::new(&env, &path.get(0).unwrap()).transfer(&to, &me, &amount_in);
-        TokenClient::new(&env, &path.get(path.len() - 1).unwrap()).transfer(&me, &to, &out);
-        vec![&env, amount_in, out]
-    }
-
-    fn out(env: &Env, amount_in: i128) -> i128 {
-        let num: i128 = env.storage().instance().get(&symbol_short!("num")).unwrap_or(1);
-        let den: i128 = env.storage().instance().get(&symbol_short!("den")).unwrap_or(1);
-        amount_in * num / den
-    }
-}
 
 // A SEP-40 feed that reports 8 decimals and millisecond timestamps (like some providers).
 #[contract]
@@ -113,6 +69,8 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let env = Env::default();
+        // native code costs more than the built contract; `tests/soroswap.rs` checks the real limits
+        env.cost_estimate().budget().reset_unlimited();
         env.mock_all_auths();
         env.ledger().set_timestamp(T0);
         env.ledger().set_sequence_number(1_000);
@@ -478,6 +436,148 @@ fn a_bad_pool_price_reverts_and_keeps_the_guard_armed() {
     // once the pool is sane again it goes through
     fx.router.set_rate(&94, &100);
     assert_eq!(fx.poke(id), PokeResult::Fired);
+}
+
+/// A guard of 600 coins, armed and past its wait, with the price at 0.95. The floor is 0.9215.
+fn ready(fx: &Fx) -> u64 {
+    let id = fx.guard();
+    fx.set_all(&fx.watch, 95);
+    assert_eq!(fx.poke(id), PokeResult::Armed);
+    fx.advance(120);
+    fx.set_all(&fx.watch, 95);
+    id
+}
+
+fn sold_by(fx: &Fx, id: u64) -> FireRecord {
+    match fx.tw.guard(&id).outcome {
+        Outcome::Fired(f) => f,
+        Outcome::None => panic!("sold nothing"),
+    }
+}
+
+#[test]
+fn a_shallow_pool_takes_a_part_and_the_guard_stays_armed() {
+    let fx = Fx::new();
+    let id = ready(&fx);
+    // 5,000 of each coin would pay 0.89 for all 600: too little. 0.94 for 300 is fine.
+    fx.router.set_pool(&(5_000 * UNIT), &(5_000 * UNIT));
+    let pv = fx.tw.preview(&id);
+    assert_eq!((pv.amount_in, pv.part_in), (600 * UNIT, 300 * UNIT));
+    assert!(pv.quote_out < pv.min_out);
+
+    assert_eq!(fx.poke(id), PokeResult::FiredPart);
+    let events = fx.env.events().all().filter_by_contract(&fx.tw_id);
+    let f = sold_by(&fx, id);
+    let part = GuardFired {
+        id,
+        owner: fx.owner.clone(),
+        price: usd(95),
+        amount_in: 300 * UNIT,
+        amount_out: f.amount_out,
+        tip: f.tip,
+        keeper: fx.keeper.clone(),
+        left: 300 * UNIT,
+    };
+    assert_eq!(events, std::vec![part.to_xdr(&fx.env, &fx.tw_id)]);
+    assert_eq!((f.amount_in, f.amount_out + f.tip, f.parts), (300 * UNIT, pv.part_out, 1));
+    assert_eq!(f.tip, pv.part_out * 10 / 10_000);
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 700 * UNIT);
+    assert_eq!(fx.bal(&fx.exit, &fx.owner), f.amount_out);
+    assert_eq!(fx.bal(&fx.exit, &fx.keeper), f.tip);
+    assert_eq!(fx.bal(&fx.watch, &fx.tw_id), 0);
+
+    // still the owner's one live guard on this coin, armed since the same moment
+    let g = fx.tw.guard(&id);
+    assert_eq!((g.state, g.armed_at), (GuardState::Armed, T0));
+    fx.env.mock_all_auths();
+    assert_eq!(fx.tw.try_create_guard(&fx.owner, &fx.params()), Err(Ok(err(Error::GuardExists))));
+}
+
+#[test]
+fn the_rest_leaves_as_the_pool_refills() {
+    let fx = Fx::new();
+    let id = ready(&fx);
+    let refill = || fx.router.set_pool(&(5_000 * UNIT), &(5_000 * UNIT));
+    refill();
+    assert_eq!(fx.poke(id), PokeResult::FiredPart);
+    // the pool's price is now under the floor for any size
+    while fx.try_poke(id) {}
+    let first = sold_by(&fx, id);
+    assert!(first.amount_in < 600 * UNIT);
+    assert_eq!(fx.tw.preview(&id).part_in, 0);
+
+    // an allowance the owner raises elsewhere does not raise the cap
+    fx.env.mock_all_auths();
+    TokenClient::new(&fx.env, &fx.watch).approve(&fx.owner, &fx.tw_id, &(1_000 * UNIT), &100_000);
+    refill();
+    while fx.tw.guard(&id).state == GuardState::Armed {
+        if !fx.try_poke(id) {
+            refill();
+        }
+    }
+    let f = sold_by(&fx, id);
+    assert_eq!(f.amount_in, 600 * UNIT);
+    assert!(f.parts > first.parts);
+    // the totals are what the owner and the keeper really got, and the cap held over all parts
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 400 * UNIT);
+    assert_eq!(fx.bal(&fx.exit, &fx.owner), f.amount_out);
+    assert_eq!(fx.bal(&fx.exit, &fx.keeper), f.tip);
+    assert!(f.amount_out + f.tip >= 600 * UNIT * 95 / 100 * 97 / 100);
+    assert_eq!(fx.tw.guard(&id).state, GuardState::Fired);
+    assert!(!fx.try_poke(id));
+    fx.guard();
+}
+
+#[test]
+fn a_price_that_comes_back_after_a_part_keeps_the_rest() {
+    let fx = Fx::new();
+    let id = ready(&fx);
+    fx.router.set_pool(&(5_000 * UNIT), &(5_000 * UNIT));
+    assert_eq!(fx.poke(id), PokeResult::FiredPart);
+    fx.set_all(&fx.watch, 99);
+    assert_eq!(fx.poke(id), PokeResult::Disarmed);
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 700 * UNIT);
+
+    // under the line again: it waits in full again, and only the rest is still guarded
+    fx.set_all(&fx.watch, 95);
+    fx.router.set_rate(&95, &100);
+    assert_eq!(fx.poke(id), PokeResult::Armed);
+    assert_eq!(fx.poke(id), PokeResult::Waiting);
+    fx.advance(120);
+    fx.set_all(&fx.watch, 95);
+    assert_eq!(fx.tw.preview(&id).amount_in, 300 * UNIT);
+    assert_eq!(fx.poke(id), PokeResult::Fired);
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 400 * UNIT);
+    let f = sold_by(&fx, id);
+    assert_eq!((f.amount_in, f.parts), (600 * UNIT, 2));
+}
+
+#[test]
+fn cancelling_after_a_part_revokes_the_rest() {
+    let fx = Fx::new();
+    let id = ready(&fx);
+    fx.router.set_pool(&(5_000 * UNIT), &(5_000 * UNIT));
+    assert_eq!(fx.poke(id), PokeResult::FiredPart);
+    fx.env.mock_all_auths();
+    fx.tw.cancel_guard(&id);
+    assert_eq!(TokenClient::new(&fx.env, &fx.watch).allowance(&fx.owner, &fx.tw_id), 0);
+    assert_eq!(fx.tw.guard(&id).state, GuardState::Cancelled);
+    assert_eq!(sold_by(&fx, id).amount_in, 300 * UNIT); // the record of what was sold stays
+    fx.router.set_rate(&95, &100);
+    assert!(!fx.try_poke(id));
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 700 * UNIT);
+}
+
+#[test]
+fn a_pool_that_pays_less_than_it_quoted_is_refused() {
+    let fx = Fx::new();
+    let id = ready(&fx);
+    fx.router.set_rate(&95, &100);
+    fx.router.set_short(&400);
+    assert!(fx.tw.preview(&id).part_in > 0);
+    assert!(!fx.try_poke(id));
+    assert_eq!(fx.bal(&fx.watch, &fx.owner), 1_000 * UNIT);
+    assert_eq!(fx.tw.guard(&id).state, GuardState::Armed);
 }
 
 #[test]

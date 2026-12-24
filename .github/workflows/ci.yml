@@ -25,12 +25,18 @@ jobs:
         with:
           targets: wasm32v1-none
       - uses: Swatinem/rust-cache@v2
-      - name: unit tests (tripwire, demo-oracle, demo-token)
+      - name: tests (tripwire, demo-oracle, demo-token)
         run: cargo test --workspace
       # soroban-sdk 30 only builds wasm through the Stellar CLI, which shakes the contract spec
       - uses: stellar/stellar-cli@v30.0.1
       - name: wasm build
         run: stellar contract build
+      # the same contract the network would run, against the real Soroswap contracts, within the
+      # network's limits
+      - name: the built contract on real Soroswap
+        run: cargo test -p tripwire --test soroswap
+        env:
+          TRIPWIRE_WASM: ${{ github.workspace }}/target/wasm32v1-none/release/tripwire.wasm
       - name: wasm sizes
         run: ls -l target/wasm32v1-none/release/*.wasm
 

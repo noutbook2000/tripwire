@@ -5,13 +5,18 @@
 //! - the promises in the README: a lying minority of oracles can neither move the price outside
 //!   the honest range nor stop a decision, and the order of the sources doesn't matter;
 //! - a model of the guard: it fires only after the price has stayed under the line for the whole
-//!   wait, swaps at no worse than the oracle price minus the slippage limit, moves no more than the
-//!   cap, and changes nothing when the swap fails.
+//!   wait, sells the largest part (all, a half, a quarter …) the pool takes at no worse than the
+//!   oracle price minus the slippage limit, moves no more than the cap over all its swaps, and
+//!   changes nothing when the pool takes none.
 //!
 //! The runs are reproducible: every case comes from a seed, printed when a case fails.
 //! More cases: `TRIPWIRE_CASES=20000 cargo test -p tripwire --test random --release`.
 
+#[path = "common/router.rs"]
+mod router;
+
 use demo_oracle::{Asset as OAsset, DemoOracle, DemoOracleClient};
+use router::{MockRouter, MockRouterClient};
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
     testutils::{Address as _, EnvTestConfig, Ledger, MockAuth, MockAuthInvoke},
@@ -445,47 +450,6 @@ fn stale_missing_and_failing_feeds_never_count() {
 
 // ───────────────────────────── the guard ─────────────────────────────
 
-/// A stand-in for the Soroswap router with the same auth flow (see src/test.rs), paying out at a
-/// rate the test sets.
-#[contract]
-pub struct Router;
-
-#[contractimpl]
-impl Router {
-    pub fn set_rate(env: Env, num: i128, den: i128) {
-        env.storage().instance().set(&symbol_short!("num"), &num);
-        env.storage().instance().set(&symbol_short!("den"), &den);
-    }
-    pub fn router_pair_for(env: Env, _a: Address, _b: Address) -> Address {
-        env.current_contract_address()
-    }
-    pub fn router_get_amounts_out(env: Env, amount_in: i128, _path: Vec<Address>) -> Vec<i128> {
-        vec![&env, amount_in, Self::out(&env, amount_in)]
-    }
-    pub fn swap_exact_tokens_for_tokens(
-        env: Env,
-        amount_in: i128,
-        amount_out_min: i128,
-        path: Vec<Address>,
-        to: Address,
-        deadline: u64,
-    ) -> Vec<i128> {
-        to.require_auth();
-        assert!(env.ledger().timestamp() <= deadline, "expired");
-        let out = Self::out(&env, amount_in);
-        assert!(out >= amount_out_min, "insufficient output");
-        let me = env.current_contract_address();
-        TokenClient::new(&env, &path.get(0).unwrap()).transfer(&to, &me, &amount_in);
-        TokenClient::new(&env, &path.get(path.len() - 1).unwrap()).transfer(&me, &to, &out);
-        vec![&env, amount_in, out]
-    }
-    fn out(env: &Env, amount_in: i128) -> i128 {
-        let num: i128 = env.storage().instance().get(&symbol_short!("num")).unwrap_or(1);
-        let den: i128 = env.storage().instance().get(&symbol_short!("den")).unwrap_or(1);
-        amount_in * num / den
-    }
-}
-
 /// What the test believes about the guard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Expect {
@@ -494,175 +458,249 @@ enum Expect {
     Fired,
 }
 
+/// What happened to the guards of a run.
+#[derive(Default, Debug)]
+struct Tally {
+    pokes: u32,
+    /// Guards that sold all they could.
+    fired: u32,
+    /// Those of them that took more than one swap.
+    in_parts: u32,
+    /// Swaps that left something to sell.
+    parts: u32,
+    reverted: u32,
+}
+
 #[test]
 fn guards_fire_only_after_the_wait_and_never_below_the_floor() {
-    let mut pokes = 0;
-    let mut fired = 0;
-    let mut reverted = 0;
-    for seed in 0..cases(60) {
-        let mut r = Rng::new(3_000_000 + seed);
-        let env = env();
-        env.mock_all_auths();
-        let admin = Address::generate(&env);
-        let feed_admin = Address::generate(&env);
-        let owner = Address::generate(&env);
-        let keeper = Address::generate(&env);
-        let issuer = Address::generate(&env);
-        let watch = env.register_stellar_asset_contract_v2(issuer.clone()).address();
-        let exit = env.register_stellar_asset_contract_v2(issuer).address();
-        let router_id = env.register(Router, ());
-        let router = RouterClient::new(&env, &router_id);
-        StellarAssetClient::new(&env, &exit).mint(&router_id, &(10_000_000 * UNIT));
-        let feeds: std::vec::Vec<DemoOracleClient> = (0..3)
-            .map(|_| {
-                let id = env.register(DemoOracle, (feed_admin.clone(), OAsset::Other(symbol_short!("USD")), 14u32, 300u32, false));
-                DemoOracleClient::new(&env, &id)
+    const THREADS: u64 = 4;
+    let mut t = Tally::default();
+    std::thread::scope(|s| {
+        let runs: std::vec::Vec<_> = (0..THREADS)
+            .map(|first| {
+                s.spawn(move || {
+                    let mut t = Tally::default();
+                    (first..cases(120)).step_by(THREADS as usize).for_each(|seed| live_a_guard(seed, &mut t));
+                    t
+                })
             })
             .collect();
-        let tw_id = env.register(Tripwire, (admin, router_id.clone()));
-        let tw = TripwireClient::new(&env, &tw_id);
-        let set = |i: usize, token: &Address, p: i128| {
-            env.mock_all_auths();
-            feeds[i].set_price(&feed_admin, &OAsset::Stellar(token.clone()), &p);
-        };
-        for t in [&watch, &exit] {
-            for i in 0..3 {
-                set(i, t, ONE);
-            }
-            let mut src = Vec::new(&env);
-            for f in feeds.iter() {
-                src.push_back(SourceInput { oracle: f.address.clone(), asset: Asset::Stellar(t.clone()) });
-            }
-            tw.set_market(t, &src, &2, &600, &200);
+        for run in runs {
+            let r = run.join().expect("a guard broke a promise, see above");
+            t.pokes += r.pokes;
+            t.fired += r.fired;
+            t.in_parts += r.in_parts;
+            t.parts += r.parts;
+            t.reverted += r.reverted;
         }
-        let balance = r.range(1, 2_000) * UNIT;
-        StellarAssetClient::new(&env, &watch).mint(&owner, &balance);
+    });
+    // the generator must reach every outcome, or the test proves little
+    println!("{t:?}");
+    assert!(t.fired > t.in_parts && t.in_parts > 0 && t.parts > 0 && t.reverted > 0);
+}
 
-        let g = NewGuard {
-            watch: watch.clone(),
-            exit: exit.clone(),
-            path: vec![&env, watch.clone(), exit.clone()],
-            trigger: r.range(usd(0.90), usd(0.99)),
-            confirm_secs: r.pick(&[0, 30, 120, 600]),
-            max_slippage_bps: r.pick(&[100, 300, 500]),
-            tip_bps: r.pick(&[0, 10, 50]),
-            cap: r.range(1, 2_000) * UNIT,
-            expiration_ledger: 100_000,
-        };
-        let id = tw.create_guard(&owner, &g);
+/// One guard, 40 random steps, a poke after each.
+fn live_a_guard(seed: u64, t: &mut Tally) {
+    let mut r = Rng::new(3_000_000 + seed);
+    let env = env();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let feed_admin = Address::generate(&env);
+    let owner = Address::generate(&env);
+    let keeper = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let watch = env.register_stellar_asset_contract_v2(issuer.clone()).address();
+    let exit = env.register_stellar_asset_contract_v2(issuer).address();
+    let router_id = env.register(MockRouter, ());
+    let router = MockRouterClient::new(&env, &router_id);
+    StellarAssetClient::new(&env, &exit).mint(&router_id, &(10_000_000 * UNIT));
+    let feeds: std::vec::Vec<DemoOracleClient> = (0..3)
+        .map(|_| {
+            let id = env.register(DemoOracle, (feed_admin.clone(), OAsset::Other(symbol_short!("USD")), 14u32, 300u32, false));
+            DemoOracleClient::new(&env, &id)
+        })
+        .collect();
+    let tw_id = env.register(Tripwire, (admin, router_id.clone()));
+    let tw = TripwireClient::new(&env, &tw_id);
+    let set = |i: usize, token: &Address, p: i128| {
+        env.mock_all_auths();
+        feeds[i].set_price(&feed_admin, &OAsset::Stellar(token.clone()), &p);
+    };
+    for coin in [&watch, &exit] {
+        for i in 0..3 {
+            set(i, coin, ONE);
+        }
+        let mut src = Vec::new(&env);
+        for f in feeds.iter() {
+            src.push_back(SourceInput { oracle: f.address.clone(), asset: Asset::Stellar(coin.clone()) });
+        }
+        tw.set_market(coin, &src, &2, &600, &200);
+    }
+    let balance = r.range(1, 2_000) * UNIT;
+    StellarAssetClient::new(&env, &watch).mint(&owner, &balance);
 
-        let mut expect = Expect::Watching;
-        let mut level = ONE; // where the honest feeds are
-        for step in 0..40 {
-            // time passes, prices move
-            let dt = r.pick(&[0u64, 5, 20, 60, 200, 700]);
-            let l = env.ledger().get();
-            env.ledger().set_timestamp(l.timestamp + dt);
-            env.ledger().set_sequence_number(l.sequence_number + (dt / 5) as u32 + 1);
-            if r.chance(70) {
-                level = (level + r.range(-usd(0.04), usd(0.04))).clamp(usd(0.80), usd(1.05));
-                for i in 0..3 {
-                    if r.chance(85) {
-                        set(i, &watch, (level + r.range(-usd(0.003), usd(0.003))).max(1));
-                    }
-                }
-                if r.chance(15) {
-                    set(r.below(3) as usize, &watch, r.range(1, usd(3.0))); // one feed lies
+    let g = NewGuard {
+        watch: watch.clone(),
+        exit: exit.clone(),
+        path: vec![&env, watch.clone(), exit.clone()],
+        trigger: r.range(usd(0.90), usd(0.99)),
+        confirm_secs: r.pick(&[0, 30, 120, 600]),
+        max_slippage_bps: r.pick(&[100, 300, 500]),
+        tip_bps: r.pick(&[0, 10, 50]),
+        cap: r.range(1, 2_000) * UNIT,
+        expiration_ledger: 100_000,
+    };
+    let id = tw.create_guard(&owner, &g);
+
+    let mut expect = Expect::Watching;
+    let mut level = ONE; // where the honest feeds are
+    let mut sold = (0, 0, 0, 0u32); // coins in, paid to the owner, tips, swaps
+    let pools = r.chance(60); // or a flat rate for any amount
+    let (mut rate, mut pool) = (1_000, (1, 1));
+    for step in 0..40 {
+        // time passes, prices move
+        let dt = r.pick(&[0u64, 5, 20, 60, 200, 700]);
+        let l = env.ledger().get();
+        env.ledger().set_timestamp(l.timestamp + dt);
+        env.ledger().set_sequence_number(l.sequence_number + (dt / 5) as u32 + 1);
+        if r.chance(70) {
+            level = (level + r.range(-usd(0.04), usd(0.04))).clamp(usd(0.80), usd(1.05));
+            for i in 0..3 {
+                if r.chance(85) {
+                    set(i, &watch, (level + r.range(-usd(0.003), usd(0.003))).max(1));
                 }
             }
-            if r.chance(30) {
-                let e = if r.chance(25) { r.range(usd(0.80), usd(1.00)) } else { ONE };
-                for i in 0..3 {
-                    set(i, &exit, e);
-                }
+            if r.chance(15) {
+                set(r.below(3) as usize, &watch, r.range(1, usd(3.0))); // one feed lies
             }
-            router.set_rate(&r.range(800, 1_050), &1_000);
-
-            // what should happen, from the contract's own reads
-            let now = env.ledger().timestamp();
-            let hw = tw.health(&watch);
-            let he = tw.health(&exit);
-            let owner_watch = TokenClient::new(&env, &watch).balance(&owner);
-            let owner_exit = TokenClient::new(&env, &exit).balance(&owner);
-            let keeper_exit = TokenClient::new(&env, &exit).balance(&keeper);
-
-            env.mock_auths(&[MockAuth {
-                address: &keeper,
-                invoke: &MockAuthInvoke { contract: &tw_id, fn_name: "poke", args: (id, keeper.clone()).into_val(&env), sub_invokes: &[] },
-            }]);
-            let got = tw.try_poke(&id, &keeper);
-            pokes += 1;
-            let ctx = format!("seed {seed} step {step}: {expect:?}, price {} ok {}, exit {} ok {}, now {now}", hw.price, hw.ok, he.price, he.ok);
-
-            if expect == Expect::Fired {
-                assert!(got.is_err(), "{ctx}: a fired guard was poked again");
-                break;
+        }
+        if r.chance(30) {
+            let e = if r.chance(25) { r.range(usd(0.80), usd(1.00)) } else { ONE };
+            for i in 0..3 {
+                set(i, &exit, e);
             }
-            let wants_fire = hw.ok
-                && hw.price < g.trigger
-                && match expect {
-                    Expect::Watching => g.confirm_secs == 0,
-                    Expect::Armed(at) => now >= at + g.confirm_secs,
-                    Expect::Fired => false,
-                };
-            if wants_fire {
-                let amount = owner_watch.min(g.cap);
+        }
+        if !pools {
+            rate = r.range(800, 1_050);
+            router.set_rate(&rate, &1_000);
+        } else if step == 0 || r.chance(60) {
+            // traders bring a pool of any depth near the feeds' price
+            let depth = balance * r.pick(&[1, 5, 20, 200]);
+            pool = (depth, depth * r.range(960, 1_030) / 1_000 * level / ONE);
+            router.set_pool(&pool.0, &pool.1);
+        }
+
+        // what should happen, from the contract's own reads
+        let now = env.ledger().timestamp();
+        let hw = tw.health(&watch);
+        let he = tw.health(&exit);
+        let owner_watch = TokenClient::new(&env, &watch).balance(&owner);
+        let owner_exit = TokenClient::new(&env, &exit).balance(&owner);
+        let keeper_exit = TokenClient::new(&env, &exit).balance(&keeper);
+
+        let all = owner_watch.min(g.cap - sold.0);
+        // the first of all, a half, a quarter … the pool takes at the floor
+        let part = (0..=10)
+            .map(|halvings| {
+                let amount = all >> halvings;
                 let fair = amount * hw.price / he.price.max(1);
                 let min_out = fair * (10_000 - g.max_slippage_bps as i128) / 10_000;
-                let out = router.router_get_amounts_out(&amount, &g.path).get(1).unwrap();
-                let can = he.ok && he.price >= g.trigger && amount > 0 && out >= min_out;
-                if can {
-                    assert_eq!(got, Ok(Ok(PokeResult::Fired)), "{ctx}");
-                    let tip = out * g.tip_bps as i128 / 10_000;
-                    assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch - amount, "{ctx}: moved more than the cap");
-                    assert_eq!(TokenClient::new(&env, &exit).balance(&owner), owner_exit + out - tip, "{ctx}: owner paid wrong");
-                    assert_eq!(TokenClient::new(&env, &exit).balance(&keeper), keeper_exit + tip, "{ctx}: keeper paid wrong");
-                    assert!(out >= min_out, "{ctx}: swapped below the floor");
-                    let gd = tw.guard(&id);
-                    assert_eq!(gd.state, GuardState::Fired, "{ctx}");
-                    assert!(matches!(gd.outcome, Outcome::Fired(f) if f.amount_in == amount && f.price == hw.price), "{ctx}");
-                    expect = Expect::Fired;
-                    fired += 1;
+                let quote = if pools {
+                    pool.1 * (amount * 997) / (pool.0 * 1_000 + amount * 997)
                 } else {
-                    // a failed swap changes nothing: no coins move, the guard stays as it was
-                    assert!(got.is_err(), "{ctx}: should have reverted");
-                    assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}");
-                    let st = tw.guard(&id).state;
-                    assert_eq!(st, if matches!(expect, Expect::Armed(_)) { GuardState::Armed } else { GuardState::Watching }, "{ctx}");
-                    reverted += 1;
+                    amount * rate / 1_000
+                };
+                (amount, min_out, quote)
+            })
+            .find(|(_, min_out, quote)| *min_out > 0 && quote >= min_out);
+
+        env.mock_auths(&[MockAuth {
+            address: &keeper,
+            invoke: &MockAuthInvoke { contract: &tw_id, fn_name: "poke", args: (id, keeper.clone()).into_val(&env), sub_invokes: &[] },
+        }]);
+        let got = tw.try_poke(&id, &keeper);
+        t.pokes += 1;
+        let ctx = format!("seed {seed} step {step}: {expect:?}, price {} ok {}, exit {} ok {}, now {now}", hw.price, hw.ok, he.price, he.ok);
+
+        if expect == Expect::Fired {
+            assert!(got.is_err(), "{ctx}: a fired guard was poked again");
+            break;
+        }
+        let wants_fire = hw.ok
+            && hw.price < g.trigger
+            && match expect {
+                Expect::Watching => g.confirm_secs == 0,
+                Expect::Armed(at) => now >= at + g.confirm_secs,
+                Expect::Fired => false,
+            };
+        if wants_fire {
+            let healthy = he.ok && he.price >= g.trigger;
+            if let Some((amount, min_out, quote)) = part.filter(|_| healthy) {
+                let done = amount == all;
+                assert_eq!(got, Ok(Ok(if done { PokeResult::Fired } else { PokeResult::FiredPart })), "{ctx}");
+                assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch - amount, "{ctx}: moved a wrong amount");
+                let paid = TokenClient::new(&env, &exit).balance(&owner) - owner_exit;
+                let tip = TokenClient::new(&env, &exit).balance(&keeper) - keeper_exit;
+                let out = paid + tip;
+                assert!(out == quote && out >= min_out, "{ctx}: swapped below the floor");
+                pool = (pool.0 + amount, pool.1 - out);
+                assert_eq!(tip, out * g.tip_bps as i128 / 10_000, "{ctx}: keeper paid wrong");
+                for coin in [&watch, &exit] {
+                    assert_eq!(TokenClient::new(&env, coin).balance(&tw_id), 0, "{ctx}: coins left in Tripwire");
                 }
-                continue;
-            }
-            let want = if !hw.ok {
-                PokeResult::Unsure
-            } else if hw.price >= g.trigger {
-                match expect {
-                    Expect::Armed(_) => {
-                        expect = Expect::Watching;
-                        PokeResult::Disarmed
-                    }
-                    _ => PokeResult::Healthy,
+                sold = (sold.0 + amount, sold.1 + paid, sold.2 + tip, sold.3 + 1);
+                assert!(sold.0 <= g.cap, "{ctx}: moved more than the cap");
+                let gd = tw.guard(&id);
+                let Outcome::Fired(f) = gd.outcome else { panic!("{ctx}: no record") };
+                assert_eq!((f.amount_in, f.amount_out, f.tip, f.parts), sold, "{ctx}: wrong totals");
+                assert_eq!((f.price, f.at), (hw.price, now), "{ctx}");
+                if done {
+                    assert_eq!(gd.state, GuardState::Fired, "{ctx}");
+                    expect = Expect::Fired;
+                    t.fired += 1;
+                    t.in_parts += (sold.3 > 1) as u32;
+                } else {
+                    let at = if let Expect::Armed(at) = expect { at } else { now };
+                    assert_eq!((gd.state, gd.armed_at), (GuardState::Armed, at), "{ctx}");
+                    expect = Expect::Armed(at);
+                    t.parts += 1;
                 }
             } else {
-                match expect {
-                    Expect::Watching => {
-                        expect = Expect::Armed(now);
-                        PokeResult::Armed
-                    }
-                    _ => PokeResult::Waiting,
-                }
-            };
-            assert_eq!(got, Ok(Ok(want)), "{ctx}");
-            assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}: coins moved without firing");
-            let gd = tw.guard(&id);
-            match expect {
-                Expect::Watching => assert_eq!((gd.state, gd.armed_at), (GuardState::Watching, 0), "{ctx}"),
-                Expect::Armed(at) => assert_eq!((gd.state, gd.armed_at), (GuardState::Armed, at), "{ctx}"),
-                Expect::Fired => unreachable!(),
+                // a failed swap changes nothing: no coins move, the guard stays as it was
+                assert!(got.is_err(), "{ctx}: should have reverted");
+                assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}");
+                let st = tw.guard(&id).state;
+                assert_eq!(st, if matches!(expect, Expect::Armed(_)) { GuardState::Armed } else { GuardState::Watching }, "{ctx}");
+                t.reverted += 1;
             }
+            continue;
+        }
+        let want = if !hw.ok {
+            PokeResult::Unsure
+        } else if hw.price >= g.trigger {
+            match expect {
+                Expect::Armed(_) => {
+                    expect = Expect::Watching;
+                    PokeResult::Disarmed
+                }
+                _ => PokeResult::Healthy,
+            }
+        } else {
+            match expect {
+                Expect::Watching => {
+                    expect = Expect::Armed(now);
+                    PokeResult::Armed
+                }
+                _ => PokeResult::Waiting,
+            }
+        };
+        assert_eq!(got, Ok(Ok(want)), "{ctx}");
+        assert_eq!(TokenClient::new(&env, &watch).balance(&owner), owner_watch, "{ctx}: coins moved without firing");
+        let gd = tw.guard(&id);
+        match expect {
+            Expect::Watching => assert_eq!((gd.state, gd.armed_at), (GuardState::Watching, 0), "{ctx}"),
+            Expect::Armed(at) => assert_eq!((gd.state, gd.armed_at), (GuardState::Armed, at), "{ctx}"),
+            Expect::Fired => unreachable!(),
         }
     }
-    // the generator must reach both outcomes, or the test proves little
-    println!("{pokes} pokes: {fired} fired, {reverted} refused to swap");
-    assert!(fired > 0 && reverted > 0, "fired {fired}, reverted {reverted}");
 }

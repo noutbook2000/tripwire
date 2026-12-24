@@ -17,6 +17,8 @@
 //! * Tripwire will not swap into an exit coin that is itself below the trigger.
 //! * The swap must return at least the oracle-implied fair value minus the holder's
 //!   slippage limit, or the whole transaction reverts and the guard stays armed.
+//! * A pool too shallow for the whole amount does not block the exit: the guard sells the
+//!   part the pool takes at that floor and stays armed for the rest.
 #![no_std]
 
 use soroban_sdk::{
@@ -81,6 +83,9 @@ pub const MAX_SLIPPAGE_BPS: u32 = 1_000;
 pub const MAX_CONFIRM_SECS: u64 = 7 * 24 * 3_600;
 pub const MAX_PATH: u32 = 4;
 pub const MAX_GUARDS_PER_OWNER: u32 = 20;
+/// A firing guard tries the whole amount, then a half, a quarter and so on, this many times:
+/// the smallest part it sells is 1/1024 of what it holds.
+pub const MAX_HALVINGS: u32 = 10;
 /// A timestamp above this is taken to be in milliseconds.
 const MS_THRESHOLD: u64 = 100_000_000_000;
 /// Allowed clock skew for oracle timestamps slightly in the future.
@@ -161,15 +166,19 @@ pub enum GuardState {
     Cancelled,
 }
 
+/// What a guard has sold: totals over all its swaps, and the time, price and keeper of the last.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FireRecord {
     pub at: u64,
     pub price: i128,
     pub amount_in: i128,
+    /// Paid to the owner, after tips.
     pub amount_out: i128,
     pub tip: i128,
     pub keeper: Address,
+    /// How many swaps it took.
+    pub parts: u32,
 }
 
 #[contracttype]
@@ -219,7 +228,8 @@ pub struct Guard {
     pub outcome: Outcome,
 }
 
-/// How a guard ended, if it fired.
+/// What a guard has sold so far. A guard that sold a part is still live until its state says
+/// `Fired`; one cancelled or expired halfway keeps the record of what it sold.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
@@ -241,8 +251,10 @@ pub enum PokeResult {
     Waiting,
     /// Price recovered; the clock was reset.
     Disarmed,
-    /// The swap ran.
+    /// The swap ran and the guard is done.
     Fired,
+    /// The pool took only a part at a fair price. The guard stays armed for the rest.
+    FiredPart,
 }
 
 /// What firing now would do, for the UI.
@@ -251,14 +263,18 @@ pub enum PokeResult {
 pub struct Preview {
     pub watch: Health,
     pub exit: Health,
-    /// How much of the watched coin would move.
+    /// How much of the watched coin the guard may still move.
     pub amount_in: i128,
     /// Oracle-implied value of that amount in the exit coin.
     pub fair_out: i128,
-    /// Least the swap may return.
+    /// Least a swap of all of it may return.
     pub min_out: i128,
-    /// What the pool would return now (0 if the quote failed).
+    /// What the pool would return for all of it now (0 if the quote failed).
     pub quote_out: i128,
+    /// The part one firing poke would swap now: all of it, less, or 0 if the pool pays too little.
+    pub part_in: i128,
+    /// What the pool would return for that part.
+    pub part_out: i128,
     /// Seconds left until a firing poke is possible (0 if it is possible now).
     pub fires_in: u64,
 }
@@ -344,6 +360,7 @@ pub struct GuardDisarmed {
     pub price: i128,
 }
 
+/// One swap of a guard.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GuardFired {
@@ -356,6 +373,8 @@ pub struct GuardFired {
     pub amount_out: i128,
     pub tip: i128,
     pub keeper: Address,
+    /// Still to be sold; 0 when the guard is done.
+    pub left: i128,
 }
 
 #[contractevent]
@@ -612,8 +631,7 @@ impl Tripwire {
         } else if now < g.armed_at + g.confirm_secs {
             return PokeResult::Waiting;
         }
-        fire(&env, &mut g, &h, &keeper);
-        PokeResult::Fired
+        fire(&env, &mut g, &h, &keeper)
     }
 
     // ---------- reads ----------
@@ -634,19 +652,17 @@ impl Tripwire {
         let watch = token::Client::new(&env, &g.watch);
         let amount_in = movable(&env, &g, &watch, &me);
         let (fair_out, min_out) = if hw.ok && he.ok && amount_in > 0 {
-            let fair = fair_value(&env, &g, amount_in, hw.price, he.price);
-            (fair, fair * (10_000 - g.max_slippage_bps as i128) / 10_000)
+            (
+                fair_value(&env, &g, amount_in, hw.price, he.price),
+                floor_of(&env, &g, amount_in, hw.price, he.price),
+            )
         } else {
             (0, 0)
         };
-        let quote_out = if amount_in > 0 {
-            match RouterClient::new(&env, &router(&env)).try_router_get_amounts_out(&amount_in, &g.path) {
-                Ok(Ok(v)) => v.last().unwrap_or(0),
-                _ => 0,
-            }
-        } else {
-            0
-        };
+        let r = RouterClient::new(&env, &router(&env));
+        let quote_out = if amount_in > 0 { quote(&r, &g, amount_in) } else { 0 };
+        let part = if fair_out > 0 { part_now(&env, &g, &r, amount_in, hw.price, he.price) } else { None };
+        let (part_in, part_out) = part.map_or((0, 0), |p| (p.amount, p.quote));
         let now = env.ledger().timestamp();
         let fires_in = if g.state == GuardState::Armed && now < g.armed_at + g.confirm_secs {
             g.armed_at + g.confirm_secs - now
@@ -655,7 +671,7 @@ impl Tripwire {
         } else {
             0
         };
-        Preview { watch: hw, exit: he, amount_in, fair_out, min_out, quote_out, fires_in }
+        Preview { watch: hw, exit: he, amount_in, fair_out, min_out, quote_out, part_in, part_out, fires_in }
     }
 
     pub fn guard(env: Env, id: u64) -> Guard {
@@ -876,7 +892,15 @@ fn movable(env: &Env, g: &Guard, watch: &token::Client, me: &Address) -> i128 {
     }
     let bal = watch.balance(&g.owner);
     let allow = watch.allowance(&g.owner, me);
-    bal.min(allow).min(g.cap).max(0)
+    bal.min(allow).min(g.cap - sold(g)).max(0)
+}
+
+/// How much of the watched coin the guard has moved so far.
+fn sold(g: &Guard) -> i128 {
+    match &g.outcome {
+        Outcome::Fired(f) => f.amount_in,
+        Outcome::None => 0,
+    }
 }
 
 /// Value of `amount_in` watched units in exit units, at oracle prices.
@@ -891,7 +915,46 @@ fn fair_value(env: &Env, g: &Guard, amount_in: i128, p_watch: i128, p_exit: i128
     }
 }
 
-fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) {
+/// The least a swap of `amount_in` may return: its fair value minus the slippage limit.
+fn floor_of(env: &Env, g: &Guard, amount_in: i128, p_watch: i128, p_exit: i128) -> i128 {
+    fair_value(env, g, amount_in, p_watch, p_exit) * (10_000 - g.max_slippage_bps as i128) / 10_000
+}
+
+/// What the pool would return for `amount_in` now (0 if it can't say).
+fn quote(r: &RouterClient, g: &Guard, amount_in: i128) -> i128 {
+    match r.try_router_get_amounts_out(&amount_in, &g.path) {
+        Ok(Ok(v)) => v.last().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// An amount the pool takes at the holder's floor.
+struct Part {
+    amount: i128,
+    min_out: i128,
+    quote: i128,
+}
+
+/// The first of all, a half, a quarter … of `all` that the pool takes at the floor, or none.
+/// The contract picks the size, not the keeper, so nobody can choose to sell someone's coins in
+/// crumbs. The quote only picks it: the swap itself is still held to `min_out`.
+fn part_now(env: &Env, g: &Guard, r: &RouterClient, all: i128, p_watch: i128, p_exit: i128) -> Option<Part> {
+    let mut amount = all;
+    for _ in 0..=MAX_HALVINGS {
+        let min_out = floor_of(env, g, amount, p_watch, p_exit);
+        if min_out <= 0 {
+            return None;
+        }
+        let quote = quote(r, g, amount);
+        if quote >= min_out {
+            return Some(Part { amount, min_out, quote });
+        }
+        amount /= 2;
+    }
+    None
+}
+
+fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) -> PokeResult {
     // never flee into a coin that is itself below the trigger
     let he = health_of(env, &g.exit_feed);
     if !he.ok || he.price < g.trigger {
@@ -900,18 +963,20 @@ fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) {
     let me = env.current_contract_address();
     let watch = token::Client::new(env, &g.watch);
     let exit = token::Client::new(env, &g.exit);
-    let amount = movable(env, g, &watch, &me);
-    if amount <= 0 {
+    let all = movable(env, g, &watch, &me);
+    if all <= 0 {
         panic_with_error!(env, Error::NothingToMove);
     }
-    let fair = fair_value(env, g, amount, hw.price, he.price);
-    let min_out = fair * (10_000 - g.max_slippage_bps as i128) / 10_000;
+    let r = RouterClient::new(env, &router(env));
+    let Some(Part { amount, min_out, .. }) = part_now(env, g, &r, all, hw.price, he.price) else {
+        panic_with_error!(env, Error::SwapShort)
+    };
+    let left = all - amount;
 
     // pull the coin from the holder (the capped allowance set at creation)
     watch.transfer_from(&me, &g.owner, &me, &amount);
 
     // let the router move it from us to the first pair, and swap
-    let r = RouterClient::new(env, &router(env));
     let pair = r.router_pair_for(&g.path.get(0).unwrap(), &g.path.get(1).unwrap());
     let before = exit.balance(&me);
     let now = env.ledger().timestamp();
@@ -939,19 +1004,26 @@ fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) {
         exit.transfer(&me, keeper, &tip);
     }
 
-    g.state = GuardState::Fired;
+    let (sold_in, sold_out, tips, parts) = match &g.outcome {
+        Outcome::Fired(f) => (f.amount_in, f.amount_out, f.tip, f.parts),
+        Outcome::None => (0, 0, 0, 0),
+    };
     g.outcome = Outcome::Fired(FireRecord {
         at: now,
         price: hw.price,
-        amount_in: amount,
-        amount_out: out - tip,
-        tip,
+        amount_in: sold_in + amount,
+        amount_out: sold_out + out - tip,
+        tip: tips + tip,
         keeper: keeper.clone(),
+        parts: parts + 1,
     });
+    if left == 0 {
+        g.state = GuardState::Fired;
+        env.storage()
+            .persistent()
+            .remove(&Key::Live(g.owner.clone(), g.watch.clone()));
+    }
     save(env, g);
-    env.storage()
-        .persistent()
-        .remove(&Key::Live(g.owner.clone(), g.watch.clone()));
     GuardFired {
         id: g.id,
         owner: g.owner.clone(),
@@ -960,8 +1032,14 @@ fn fire(env: &Env, g: &mut Guard, hw: &Health, keeper: &Address) {
         amount_out: out - tip,
         tip,
         keeper: keeper.clone(),
+        left,
     }
     .publish(env);
+    if left == 0 {
+        PokeResult::Fired
+    } else {
+        PokeResult::FiredPart
+    }
 }
 
 #[cfg(test)]
